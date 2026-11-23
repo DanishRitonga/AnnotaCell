@@ -461,13 +461,25 @@ def run_build(
     log.info("downloaded %s in %.2fs", dataset_id, download_seconds)
 
     t0 = time.perf_counter()
-    adata = ad.read_h5ad(dest)
+    adata = ad.read_h5ad(dest, backed="r")
     n_cells_total = int(adata.n_obs)
     n_genes_total = int(adata.n_vars)
     obs = adata.obs
     group = pick_group_col(obs, group_col)
     label = pick_label_col(obs, group)
-    src = adata.raw.to_adata() if adata.raw is not None else adata.copy()
+    mask = pd.Series(True, index=obs.index)
+    if "is_primary_data" in obs.columns:
+        column = obs["is_primary_data"]
+        if column.dtype == bool:
+            mask &= column.fillna(False)
+        else:
+            mask &= column.astype(str).str.lower().isin(["true", "1", "primary", "yes"])
+    mask &= obs[group].notna()
+    adata = adata[mask.to_numpy()]
+    if adata.raw is not None:
+        src = adata.raw.to_adata()
+    else:
+        src = adata.to_memory()
     del adata
     gc.collect()
     load_seconds = round(time.perf_counter() - t0, 2)
@@ -479,16 +491,6 @@ def run_build(
         load_seconds,
     )
 
-    obs = src.obs
-    mask = pd.Series(True, index=obs.index)
-    if "is_primary_data" in obs.columns:
-        column = obs["is_primary_data"]
-        if column.dtype == bool:
-            mask &= column.fillna(False)
-        else:
-            mask &= column.astype(str).str.lower().isin(["true", "1", "primary", "yes"])
-    mask &= obs[group].notna()
-    src = src[mask.to_numpy()].copy()
     if src.n_obs == 0:
         raise ValueError("no cells left after primary/group filtering")
 

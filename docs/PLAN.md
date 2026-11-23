@@ -60,7 +60,10 @@ Pipeline per dataset:
 
 1. resolve the H5AD asset from the curation API (cache the 10 MB index);
 2. stream-download to `/tmp` with resume;
-3. `adata.raw.to_adata()` (raw counts), filter primary and unknown labels;
+3. read the H5AD with `backed="r"`, filter primary cells and missing groups on
+   `obs`, subset the backed object, then load only `raw.X` (or `to_memory()` when
+   there is no raw); this keeps the peak at 7.6–13.0 GB instead of materialising
+   `X` + `raw` + a copy;
 4. pick a cluster column (`clusters.high.res`, `clusters.low.res`,
    `integrated_snn_res.0.1`, `leiden`, else cell type);
 5. cap at 2,000 cells per cluster;
@@ -97,6 +100,13 @@ Batch 1 (~7.4 GB, fits comfortably):
 
 Batch 2 (~10.5 GB): brain `58f43044`, muscle `15d374d6`, adipose `ca46ffe6`,
 retina `5ed90bc0`, thymus `cda2c8cd`, breast snRNA `4ed927e9`.
+
+**Status 2026-11-23:** all 13 datasets built and uploaded, 0 failures, 23.5 min
+total. Peaks: lung 7.62, bone marrow 7.78, muscle 7.78, retina 13.04, thymus
+13.04, breast 13.04 GB. Retina failed under the old full-load path and passed
+after the backed loader (its 13 GB is the no-`raw` `to_memory()` path).
+`scripts/build_all.py --resume` is the resumable driver; it skips existing
+manifests and records failures.
 
 Skip on the Space: Tabula Sapiens `53d208b0` (1.14M / 45 GB), blood eQTL
 `3faad104` (1.25M), breast `55003f67` (2.13M), immune `fd072bc3` (908k),
@@ -175,6 +185,8 @@ Next:
   - local `.env.hf` with `HF_SPACE`; `HF_TOKEN` only for `HF_TRANSPORT=api`;
   - Space secrets `HF_TOKEN`, `HF_DATASET`, optional `HF_DATASET_PRIVATE`,
     optional `BUILD_TOKEN`.
+- `scripts/build_all.py`: resumable panel-batch driver (`--resume`, `--only`,
+  `--k`, `--cap`); reads `/datasets`, skips existing manifests, records failures.
 - `space/` is not a uv project; it builds from its own Dockerfile.
 
 ## 9. Milestones
@@ -182,16 +194,16 @@ Next:
 | milestone | output | acceptance |
 |---|---|---|
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
-| M1 | first six datasets | panels/labels in the HF Dataset; manifests with peak RSS |
+| M1 | 13 datasets (done 2026-11-23) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation | ancestor@k, MRR, set coverage; `pc_wilson` baseline reported |
 | M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 
 ## 10. Risks
 
-- 16 GB load peak: a 263k-cell H5AD with both `X` and `raw` can approach 8 GB;
-  cap after load does not reduce the load peak. Check `peak_rss_gb` on each
-  build; if it exceeds ~12 GB, drop to a smaller dataset.
+- Load peak: the backed loader filters before materialising the matrix; observed
+  7.6–13.0 GB. The no-`raw` `to_memory()` path (retina) is the high end; apply
+  the per-cluster cap before `to_memory()` if a no-`raw` dataset exceeds ~14 GB.
 - Space sleep/restart: `/tmp` is ephemeral; artifacts must reach the Hub.
 - HF Space proxy: long HTTP requests may time out; `/build` is a background job
   for that reason.
