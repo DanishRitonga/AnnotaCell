@@ -3,16 +3,23 @@ name = "annotacell"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.13"
 dependencies = [
     "cellxgene-ontology-guide>=1.11.1",
     "fastapi>=0.162.0",
     "numpy>=2.5.4",
     "pandas>=3.1.0",
     "psycopg2-binary>=2.9.13",
+    "pydantic>=2",
     "python-dotenv>=1.2.4",
     "requests>=2.34.2",
     "scikit-learn>=1.9.1",
     "streamlit>=1.66.1",
     "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+train = [
+    "scanpy[leiden]>=1.13",
+    "cellxgene-census>=1.18",
 ]

@@ -1,0 +1,212 @@
+# AnnotaCell Plan
+
+Status: working plan, 2026-11-22. Supersedes the next-steps section of
+`docs/HANDOVER.md` where they differ.
+
+## 1. Goal
+
+Given a cluster's differential-expression gene list and the tissue it came from,
+return:
+
+1. a ranked shortlist of cell types (leaves and internal nodes),
+2. a calibrated set at a chosen coverage (which may collapse to an ancestor),
+3. the ontology lineage and the evidence for/against each candidate.
+
+The product is a **ranking with a confidence set**, not a single label. The
+tissue is always a user-supplied prior.
+
+## 2. Non-negotiables
+
+- No deep learning.
+- No hand-fitted weights; anything weighted must be learned from data.
+- Missing evidence is `None`, never `0.0`.
+- SQLite for the runtime cache; no Postgres.
+- Snapshot pinned and recorded.
+- Python 3.13 for the whole repository (scanpy requires ≥3.13; numpy requires
+  ≥3.12). The runtime and training share one `uv.lock`; scanpy is a
+  non-default `[dependency-groups].train` dependency.
+
+## 3. Data architecture
+
+| source | role |
+|---|---|
+| `/query` | reference atlas: `me`, `n`, `pc`, `tpc` per (gene, tissue, cell type) |
+| `/markers` | verification evidence, priors, and candidate hints — **not** the training input |
+| CELLxGENE H5AD | cell-level data for differential-expression panels and labels |
+| HF Dataset | persisted panels, labels, manifests produced by the Space |
+
+Rules:
+
+- Features at train and serve come from `/query`; never recompute them from the
+  H5AD.
+- Panels come from cell-level DE on the dataset's own cells, grouped by an
+  existing cluster column. No `/markers` top-k as input; that is the circularity
+  that made the old benchmark a self-identification task.
+- Raw counts are in `raw.X` when `adata.raw` exists, otherwise in `X` (CELLxGENE
+  schema). Verify integer-valued; normalize to 10k + log1p consistently.
+- Filter `is_primary_data == True`; drop `unknown`/`na` cell-type labels; use
+  `feature_id` (Ensembl) as the gene key and `feature_name` for display.
+- The expression cache holds ~10% of the corpus genes (marker-biased). The
+  verification universe is therefore the cache, not the tissue transcriptome;
+  fix or document before quoting p-values.
+
+## 4. ETL on the Hugging Face Space
+
+Measured profile: **2 vCPU, 16 GB RAM**, 474 GB free disk, ~225 MB/s to the
+CELLxGENE CDN, ~68 ms RTT to Census `us-west-2`, ~21 ms TLS to the H5AD host.
+Colab is 46–116 MB/s; local is 0.6–1.3 MB/s. All ingestion runs in the Space.
+
+Pipeline per dataset:
+
+1. resolve the H5AD asset from the curation API (cache the 10 MB index);
+2. stream-download to `/tmp` with resume;
+3. `adata.raw.to_adata()` (raw counts), filter primary and unknown labels;
+4. pick a cluster column (`clusters.high.res`, `clusters.low.res`,
+   `integrated_snn_res.0.1`, `leiden`, else cell type);
+5. cap at 2,000 cells per cluster;
+6. normalize/log1p, Wilcoxon one-vs-rest; rank by `logfc` after dropping the
+   ribosome/mitochondrion blacklist (`train/marker_gene_blacklist.txt`), top 50;
+7. write `panels.csv` (`cluster,gene,symbol,score,logfc,rank`),
+   `labels.csv` (`cluster,label,n_majority,n_total,purity`), `manifest.json`;
+8. upload to `HF_DATASET/panels/{dataset_id}`;
+9. delete the H5AD.
+
+The current builder still ranks by Wilcoxon `score`; existing panels are
+re-filtered and re-ranked by `logfc` in the training pipeline. Update the
+builder before the next dataset batch.
+
+The Space code is `space/` (`app.py`, `Dockerfile`, `requirements.txt`,
+`README.md`). `/inspect` reports the h5ad structure (obs/var columns, raw vs X,
+integer sample, group candidates, labels) before any build. `/build` starts a
+background job; `/jobs/{id}` polls it. One build at a time; 2 vCPU/16 GB is
+protected by the per-cluster cap.
+
+### Batches
+
+Batch 1 (~7.4 GB, fits comfortably):
+
+| tissue | dataset | cells | leaves | med / ≥100 |
+|---|---|---|---|---|
+| skin (smoke) | `b796f27e-e191-4f2d-b40c-e6ac58163b4e` | 24k | 21 | ~1.1k avg |
+| heart | `5500c673-1610-40a0-86d9-64d987ae50e6` | 61k | 14 | 1,377 / 13 |
+| spleen | `644a578d-ffdc-446b-9679-e7ab4c919c13` | 94k | 16 | 1,688 / 15 |
+| prostate | `881e0e6b-a185-45f1-9b56-81606e91e7ff` | 68k | 21 | 1,006 / 14 |
+| pancreas | `31f657dc-1875-4c4b-a5ca-ce63b3ef3a82` | 122k | 9 | 962 / 8 |
+| lung | `093d3bfe-6f0f-4ac0-a7a1-829f94d0a49f` | 193k | 47 | 734 / 40 |
+| bone marrow | `cd2f23c1-aef1-48ae-8eb4-0bcf124e567d` | 263k | 34 | 4,926 / 33 |
+
+Batch 2 (~10.5 GB): brain `58f43044`, muscle `15d374d6`, adipose `ca46ffe6`,
+retina `5ed90bc0`, thymus `cda2c8cd`, breast snRNA `4ed927e9`.
+
+Skip on the Space: Tabula Sapiens `53d208b0` (1.14M / 45 GB), blood eQTL
+`3faad104` (1.25M), breast `55003f67` (2.13M), immune `fd072bc3` (908k),
+HCL `2adb1f8a` (600k, microwell-seq, shallow). Use Colab Pro or a larger Space
+only if one becomes necessary.
+
+Independence (per the scouting tissue-id check): heart, prostate, muscle,
+adipose, retina, thymus, breast, esophagus, and brain `58f43044` sit outside the
+15 marker-covered tissue ids; use them for the non-circular benchmark. Bone
+marrow, lung, spleen, pancreas, skin, and colon are in marker-covered tissues
+and serve training diversity plus `/markers` coverage.
+
+## 5. Model
+
+Current: GaussianNB on `pc_wilson`, `me_norm`, `vote_frac`. Measured on the
+reconstructed 514/223 group split: model 0.807 top-1, `pc_wilson` alone 0.789,
+logistic 0.798, MLP 0.789, HistGBM 0.762; paired 6 vs 2, p = 0.29. Do not add
+capacity on this feature set.
+
+Next:
+
+1. **Formulation**: rank, don't classify. Conditional logit / pairwise linear
+   ranker over the tissue's candidates, per-group normalization.
+2. **Features**: identity-aware marker overlap weighted by `specificity` and
+   `marker_score`, best rank, counts in top 10/25/50; tissue-relative ranks of
+   `pc`/`me`; panel quality (K, fraction present in tissue, score entropy);
+   ontology context (depth, sibling max). Drop or decorrelate `vote_frac`
+   (correlation 0.916 with `pc_wilson`).
+3. **Calibration**: per-tissue conformal sets at 90% coverage; abstention from a
+   precision–coverage curve, not a hand-set `margin < 1.5`.
+4. **Complexity**: linear first; shallow GBM only after the benchmark shows a
+   significant gap. No GMM/MLP/GNN.
+
+## 6. Evaluation
+
+- Primary: **ancestor@k**, MRR, set size/coverage, unreachable rate.
+- Secondary: exact@k, top-1.
+- Stratify by purity and K; K ≤ 2 is largely unrecoverable.
+- Splits by dataset and donor, never by cluster.
+- Report the `pc_wilson`-only baseline alongside the model in every artifact.
+- The real-cluster number is the headline; 0.80 is a plumbing test.
+
+## 7. Bugs to fix before trusting outputs
+
+1. **Verification universe**: `matched > draws` is possible (plasma cell:
+   matched 22, draws 1, enrichment 2767, p = 1.0). Intersect the marker list and
+   matches with the tissue universe; assert `matched <= draws`.
+2. **Gate denominator**: `min_present` counts genes expressed anywhere, not in
+   the tissue; a tissue-mismatched panel makes the gate unreachable. Use the
+   tissue's present genes; align `n_present_ratio`.
+3. **Offline prediction**: `predict` hits the network for any resolved gene
+   without cached rows. Add `allow_network=False`/strict-cache mode, per-gene
+   failure isolation, and report unavailable genes.
+4. **`gmax` train/serve skew**: training uses 15 marker tissues, serving uses
+   all tissues; 51% of genes differ. Share one function and retrain.
+5. **Snapshot predicates**: `tissue_leaves`, `_universe`, and trainer reads are
+   snapshot-blind; add filters and delete stale rows.
+6. **Tests** for 1–5 (small synthetic SQLite fixtures), then the CSV/benchmark
+   harness.
+
+## 8. Repository
+
+- `pyproject.toml`: Python ≥3.13, one lock, `[dependency-groups].train` for
+  scanpy + cellxgene-census.
+- `train/`: panel/benchmark scripts (to be written) run with
+  `uv run --group train python -m train.<script>`.
+- `space/`: the Docker Space service. One sync path:
+  - **local**: `scripts/install_hooks.sh` installs a post-commit hook; every
+    commit on `main` that touches `space/` uploads it to the Space via
+    `scripts/sync_space.py`. No push to GitHub is required. SSH is the default
+    transport; it clones `git@hf.co:spaces/<HF_SPACE>`, mirrors `space/`,
+    commits and pushes. Credentials come from `.env.hf` (gitignored) or the
+    environment; only `HF_SPACE` is required for SSH. There is no GitHub
+    Actions workflow.
+- Required configuration:
+  - local `.env.hf` with `HF_SPACE`; `HF_TOKEN` only for `HF_TRANSPORT=api`;
+  - Space secrets `HF_TOKEN`, `HF_DATASET`, optional `HF_DATASET_PRIVATE`,
+    optional `BUILD_TOKEN`.
+- `space/` is not a uv project; it builds from its own Dockerfile.
+
+## 9. Milestones
+
+| milestone | output | acceptance |
+|---|---|---|
+| M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
+| M1 | first six datasets | panels/labels in the HF Dataset; manifests with peak RSS |
+| M2 | baseline evaluation | ancestor@k, MRR, set coverage; `pc_wilson` baseline reported |
+| M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
+| M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
+
+## 10. Risks
+
+- 16 GB load peak: a 263k-cell H5AD with both `X` and `raw` can approach 8 GB;
+  cap after load does not reduce the load peak. Check `peak_rss_gb` on each
+  build; if it exceeds ~12 GB, drop to a smaller dataset.
+- Space sleep/restart: `/tmp` is ephemeral; artifacts must reach the Hub.
+- HF Space proxy: long HTTP requests may time out; `/build` is a background job
+  for that reason.
+- The 10% gene cache biases the verification universe and `tissue_leaves`; the
+  full fetch is still pending.
+- The marker cube and expression cube share a snapshot but not the same rows
+  (34 marker rows have no expression row, 22 in plasma cell).
+- Curation labels are not independent truth; external datasets are still needed
+  for an accuracy claim.
+
+## 11. Definition of done for the next phase
+
+- Six datasets built on the Space, artifacts on the Hub, manifests include
+  timing and peak RSS.
+- A linear ranker evaluated on real panels with ancestor@k, MRR, and set
+  coverage, against the `pc_wilson` baseline.
+- Bugs 1–3 fixed with tests.
+- No claim of accuracy from the in-domain marker benchmark.

@@ -3,6 +3,9 @@ cluster0.csv
 cellxgene.sqlite
 ontology.sqlite
 __pycache__/
+.venv/
+.venv-train/
+.env.hf
 frontend/components/__pycache__
 frontend/app.log
 input sample.csv

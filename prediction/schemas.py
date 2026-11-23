@@ -89,6 +89,24 @@ class AlternativeLineage(BaseModel):
     lca_depth: int | None = None
 
 
+class LineagePrediction(BaseModel):
+    """One rung of the predicted ontology chain, root first.
+
+    ``support`` is the summed leaf score beneath the term; ``rival`` is the
+    strongest sibling at the same level; ``margin`` is the difference.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    cell_id: str
+    cell_name: str | None = None
+    depth: int
+    support: float
+    rival: float
+    margin: float
+    is_leaf: bool = False
+
+
 class PredictionResult(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -106,21 +124,3 @@ class PredictionResult(BaseModel):
     alternatives: list[AlternativeLineage] = Field(default_factory=list)
     confidence: Confidence | None = None
     predictions: list[Prediction] = Field(default_factory=list)
-
-
-class LineagePrediction(BaseModel):
-    """One rung of the predicted ontology chain, root first.
-
-    ``support`` is the summed leaf score beneath the term; ``rival`` is the
-    strongest sibling at the same level; ``margin`` is the difference.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    cell_id: str
-    cell_name: str | None = None
-    depth: int
-    support: float
-    rival: float
-    margin: float
-    is_leaf: bool = False

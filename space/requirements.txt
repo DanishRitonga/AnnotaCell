@@ -1,0 +1,9 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+requests>=2.32
+anndata>=0.11
+scanpy[leiden]>=1.13
+pandas>=2.2
+numpy>=2.2
+huggingface_hub>=0.27
+psutil>=6

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Sync space/ to the Hugging Face Space after a local commit.
+# Installed by scripts/install_hooks.sh; not part of git history.
+
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+expected="${SPACE_SYNC_BRANCH:-main}"
+branch="$(git symbolic-ref --quiet --short HEAD || true)"
+if [[ "$expected" != "*" && "$branch" != "$expected" ]]; then
+    exit 0
+fi
+
+if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+    changed="$(git diff --name-only HEAD^ HEAD || true)"
+else
+    changed="$(git show --pretty=format: --name-only HEAD || true)"
+fi
+if ! grep -q '^space/' <<<"$changed"; then
+    exit 0
+fi
+
+echo "[space-sync] space/ changed; uploading to Hugging Face"
+reason="post-commit $(git rev-parse --short HEAD)"
+
+if command -v uv >/dev/null 2>&1; then
+    uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --reason "$reason"
+else
+    python3 scripts/sync_space.py --reason "$reason"
+fi

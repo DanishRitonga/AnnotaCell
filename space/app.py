@@ -1,0 +1,771 @@
+"""CELLxGENE -> differential-expression panels for AnnotaCell.
+
+Runs inside a Hugging Face Docker Space (2 vCPU / 16 GB). Endpoints:
+
+    GET  /                 cgroup limits and endpoints
+    GET  /probe?mb=50      RTT + range throughput to CELLxGENE and S3
+    GET  /datasets         recommended dataset batches
+    POST /build            start a background build (returns a job id)
+    GET  /jobs/{job_id}    status and result of a build
+
+Environment (Space secrets/variables):
+
+    HF_TOKEN               write token for the dataset repo
+    HF_DATASET             e.g. "user/annotacell-panels"
+    HF_DATASET_PRIVATE     "1" (default) or "0"
+    BUILD_TOKEN            optional; require X-Build-Token on /build
+
+The build downloads one H5AD, extracts raw counts, filters to primary cells,
+caps each cluster, runs one-vs-rest Wilcoxon, and writes panels.csv,
+labels.csv and manifest.json. Artifacts are uploaded to the HF dataset repo
+when HF_TOKEN and HF_DATASET are set; the h5ad is always deleted afterwards.
+"""
+
+from __future__ import annotations
+
+import gc
+import json
+import logging
+import os
+import resource
+import shutil
+import threading
+import time
+import uuid
+from contextlib import asynccontextmanager
+from importlib.metadata import version as _pkg_version
+from pathlib import Path
+
+import anndata as ad
+import numpy as np
+import pandas as pd
+import requests
+import scanpy as sc
+from fastapi import FastAPI, Header, HTTPException
+
+try:
+    import psutil
+except ImportError:  # psutil is optional; cgroup files are the source of truth
+    psutil = None
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("annotacell-space")
+
+DATASETS_URL = "https://api.cellxgene.cziscience.com/curation/v1/datasets"
+PROBE_URL = "https://datasets.cellxgene.cziscience.com/85f6cdae-10c2-4c97-8a95-cf03f87ecd2e.h5ad"
+PROBE_HOSTS = [
+    "datasets.cellxgene.cziscience.com",
+    "api.cellxgene.cziscience.com",
+    "cellxgene-census-public-us-west-2.s3.us-west-2.amazonaws.com",
+]
+WORK = Path("/tmp/annotacell")
+H5AD_DIR = WORK / "h5ad"
+OUT_DIR = WORK / "panels"
+MAX_JOBS = 20
+GROUP_CANDIDATES = [
+    "clusters.high.res",
+    "clusters.low.res",
+    "integrated_snn_res.0.1",
+    "leiden",
+    "cluster",
+    "clusters",
+    "cell_type_ontology_term_id",
+    "cell_type",
+]
+
+RECOMMENDED = {
+    "batch1": [
+        {"id": "b796f27e-e191-4f2d-b40c-e6ac58163b4e", "label": "skin (24k, smoke test)"},
+        {"id": "5500c673-1610-40a0-86d9-64d987ae50e6", "label": "heart (61k)"},
+        {"id": "644a578d-ffdc-446b-9679-e7ab4c919c13", "label": "spleen (94k)"},
+        {"id": "881e0e6b-a185-45f1-9b56-81606e91e7ff", "label": "prostate (68k)"},
+        {"id": "31f657dc-1875-4c4b-a5ca-ce63b3ef3a82", "label": "pancreas (122k)"},
+        {"id": "093d3bfe-6f0f-4ac0-a7a1-829f94d0a49f", "label": "lung (193k)"},
+        {"id": "cd2f23c1-aef1-48ae-8eb4-0bcf124e567d", "label": "bone marrow (263k)"},
+    ],
+    "batch2": [
+        {"id": "58f43044-cd3c-42b8-bc0b-3498eb236359", "label": "brain (157k)"},
+        {"id": "15d374d6-0dfd-4d8e-ade7-81f73dc921ee", "label": "muscle (202k)"},
+        {"id": "ca46ffe6-0a26-4d8d-82fa-81722daf1102", "label": "adipose (166k)"},
+        {"id": "5ed90bc0-12f3-4354-b314-0ce0dbb96458", "label": "retina (182k)"},
+        {"id": "cda2c8cd-be1c-42e5-b2cd-162caa1c4ce7", "label": "thymus (256k)"},
+        {"id": "4ed927e9-c099-49af-b8ce-a2652d069333", "label": "breast snRNA (209k)"},
+    ],
+    "skip": [
+        {"id": "53d208b0-2cfd-4366-9866-c3c6114081bc", "label": "Tabula Sapiens (1.14M, 45 GB)"},
+        {"id": "3faad104-2ab8-4434-816d-474d8d2641db", "label": "blood eQTL (1.25M)"},
+        {"id": "55003f67-c494-46f1-83fb-902745646379", "label": "breast (2.13M)"},
+        {"id": "fd072bc3-2dfb-46f8-b4e3-467cb3223182", "label": "immune integrated (908k)"},
+    ],
+}
+
+_DATASETS: dict[str, dict] | None = None
+_DATASETS_TS = 0.0
+_BUILD_LOCK = threading.Lock()
+_JOBS: dict[str, dict] = {}
+
+
+# --------------------------------------------------------------------------- limits
+
+
+def _read(path: str) -> str | None:
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return None
+
+
+def limits() -> dict:
+    cpu_quota = None
+    raw = _read("/sys/fs/cgroup/cpu.max")
+    if raw:
+        quota, period = raw.split()[:2]
+        if quota != "max":
+            cpu_quota = round(int(quota) / int(period), 2)
+    mem_bytes = None
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        raw = _read(path)
+        if raw and raw != "max":
+            mem_bytes = int(raw)
+            break
+    disk = shutil.disk_usage("/tmp")
+    try:
+        affinity = len(os.sched_getaffinity(0))
+    except AttributeError:
+        affinity = os.cpu_count()
+    return {
+        "cpu_quota": cpu_quota,
+        "mem_gb": round(mem_bytes / 1e9, 1) if mem_bytes else None,
+        "disk_gb": round(disk.total / 1e9, 1),
+        "disk_free_gb": round(disk.free / 1e9, 1),
+        "cpu_affinity": affinity,
+        "cpu_count": os.cpu_count(),
+    }
+
+
+def peak_rss_gb() -> float:
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024, 2)
+
+
+# --------------------------------------------------------------------------- probe
+
+
+def _tls(host: str) -> dict:
+    import socket
+    import ssl
+
+    t0 = time.perf_counter()
+    socket.getaddrinfo(host, 443)
+    t1 = time.perf_counter()
+    sock = socket.create_connection((host, 443), timeout=15)
+    t2 = time.perf_counter()
+    ctx = ssl.create_default_context()
+    wrapped = ctx.wrap_socket(sock, server_hostname=host)
+    t3 = time.perf_counter()
+    wrapped.close()
+    return {
+        "dns_ms": round(1000 * (t1 - t0), 1),
+        "tcp_ms": round(1000 * (t2 - t1), 1),
+        "tls_ms": round(1000 * (t3 - t2), 1),
+    }
+
+
+def probe(mb: int = 50) -> dict:
+    out = {"hosts": {host: _tls(host) for host in PROBE_HOSTS}}
+    t0 = time.perf_counter()
+    response = requests.get(
+        PROBE_URL, headers={"Range": f"bytes=0-{mb * 1_000_000 - 1}"}, timeout=180
+    )
+    elapsed = time.perf_counter() - t0
+    out["range"] = {
+        "mb": round(len(response.content) / 1e6, 1),
+        "seconds": round(elapsed, 2),
+        "mb_s": round(len(response.content) / 1e6 / elapsed, 2),
+    }
+    out.update(limits())
+    return out
+
+
+# --------------------------------------------------------------------------- datasets
+
+
+def resolve_dataset(dataset_id: str) -> dict:
+    global _DATASETS, _DATASETS_TS
+    if _DATASETS is None or time.time() - _DATASETS_TS > 3600:
+        log.info("fetching curation dataset index")
+        response = requests.get(DATASETS_URL, timeout=180)
+        response.raise_for_status()
+        _DATASETS = {item["dataset_id"]: item for item in response.json()}
+        _DATASETS_TS = time.time()
+    item = _DATASETS.get(dataset_id)
+    if item is None:
+        raise KeyError(f"unknown dataset {dataset_id}")
+    h5 = [asset for asset in item.get("assets") or [] if asset.get("filetype") == "H5AD"]
+    if not h5:
+        raise ValueError(f"dataset {dataset_id} has no H5AD asset")
+    return {
+        "id": dataset_id,
+        "url": h5[0]["url"],
+        "size": h5[0].get("filesize") or 0,
+        "title": item.get("title"),
+        "cell_count": item.get("cell_count"),
+        "schema_version": item.get("schema_version"),
+        "tissue": [t.get("label") for t in item.get("tissue") or []],
+        "assay": [a.get("label") for a in item.get("assay") or []],
+        "suspension_type": item.get("suspension_type"),
+        "disease": [d.get("label") for d in item.get("disease") or []],
+    }
+
+
+def download(url: str, dest: Path, expected: int = 0) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        if expected and dest.stat().st_size == expected:
+            return
+        dest.unlink()
+    part = dest.with_suffix(".part")
+    for attempt in range(3):
+        pos = part.stat().st_size if part.exists() else 0
+        headers = {"Range": f"bytes={pos}-"} if pos else {}
+        try:
+            with requests.get(url, headers=headers, stream=True, timeout=(30, 600)) as response:
+                if pos and response.status_code == 416:
+                    part.replace(dest)
+                    return
+                if pos and response.status_code == 200:
+                    part.unlink(missing_ok=True)
+                    pos = 0
+                response.raise_for_status()
+                mode = "ab" if pos else "wb"
+                with open(part, mode) as handle:
+                    for chunk in response.iter_content(1 << 20):
+                        handle.write(chunk)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("download attempt %d failed: %s", attempt + 1, exc)
+            time.sleep(2)
+            continue
+        if expected and part.stat().st_size < expected:
+            log.warning("download incomplete: %d of %d bytes", part.stat().st_size, expected)
+            continue
+        part.replace(dest)
+        return
+    raise RuntimeError(f"download failed after 3 attempts: {url}")
+
+
+def pick_group_col(obs: pd.DataFrame, preferred: str | None = None) -> str:
+    if preferred:
+        if preferred not in obs.columns:
+            raise ValueError(f"group column {preferred!r} not in obs")
+        if obs[preferred].nunique(dropna=True) < 2:
+            raise ValueError(f"group column {preferred!r} has fewer than 2 groups")
+        return preferred
+    for column in GROUP_CANDIDATES:
+        if column in obs.columns:
+            n = obs[column].nunique(dropna=True)
+            if 2 <= n <= 500:
+                return column
+    raise ValueError(
+        "could not pick a cluster column; pass group_col explicitly. "
+        f"obs columns: {list(obs.columns)}"
+    )
+
+
+def pick_label_col(obs: pd.DataFrame, group: str | None = None) -> str | None:
+    for column in ("cell_type_ontology_term_id", "cell_type"):
+        if column in obs.columns and column != group:
+            return column
+    return None
+
+
+def majority_labels(
+    obs: pd.DataFrame, group: str, label: str | None, min_cells: int, min_purity: float
+) -> pd.DataFrame:
+    if label == group:
+        label = None
+    if label is None:
+        frame = obs.groupby(group, observed=True).size().rename("n_total").reset_index()
+        frame["label"] = (
+            frame[group].astype(str)
+            if group in ("cell_type_ontology_term_id", "cell_type")
+            else None
+        )
+        frame["n_majority"] = frame["n_total"]
+        frame["purity"] = 1.0
+    else:
+        counts = obs.groupby([group, label], observed=True).size().rename("n").reset_index()
+        totals = counts.groupby(group, observed=True)["n"].sum().rename("n_total").reset_index()
+        known = counts[
+            ~counts[label].astype(str).str.lower().isin(["unknown", "na", ""])
+        ]
+        if known.empty:
+            raise ValueError("no known cell-type labels")
+        frame = (
+            known.sort_values("n", ascending=False)
+            .drop_duplicates(group)
+            .rename(columns={label: "label", "n": "n_majority"})
+        )
+        frame = frame.merge(totals, on=group, how="left")
+        frame["purity"] = frame["n_majority"] / frame["n_total"]
+    frame = frame[
+        (frame["n_total"] >= min_cells) & (frame["purity"] >= min_purity)
+    ].reset_index(drop=True)
+    if frame.empty:
+        raise ValueError("no clusters passed min_cells/min_purity")
+    return frame
+
+
+def cap_per_group(src: ad.AnnData, group: str, cap: int, seed: int = 0) -> ad.AnnData:
+    rng = np.random.default_rng(seed)
+    keep: list[np.ndarray] = []
+    for _, idx in src.obs.groupby(group, observed=True).indices.items():
+        idx = np.asarray(idx)
+        if idx.size > cap:
+            idx = rng.choice(idx, size=cap, replace=False)
+        keep.append(idx)
+    return src[np.sort(np.concatenate(keep))].copy()
+
+
+# --------------------------------------------------------------------------- build
+
+
+def _top(series: pd.Series, n: int = 10) -> dict:
+    counts = series.astype(str).value_counts().head(n)
+    return {str(key): int(value) for key, value in counts.items()}
+
+
+def _describe_matrix(matrix, n_obs: int, n_vars: int) -> dict | None:
+    if matrix is None:
+        return None
+    out = {"type": type(matrix).__name__, "dtype": str(getattr(matrix, "dtype", None))}
+    try:
+        block = matrix[: min(100, n_obs), : min(100, n_vars)]
+        import scipy.sparse as sp
+
+        data = block.data if sp.issparse(block) else np.asarray(block).ravel()
+        data = data[np.isfinite(data)]
+        out["sample_nonzeros"] = int(data.size)
+        out["sample_all_integer"] = (
+            bool(np.all(np.isclose(data, np.round(data)))) if data.size else None
+        )
+        out["sample_min"] = float(data.min()) if data.size else None
+        out["sample_max"] = float(data.max()) if data.size else None
+    except Exception as exc:  # noqa: BLE001
+        out["sample_error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def inspect_dataset(dataset_id: str) -> dict:
+    log.info("inspect start %s", dataset_id)
+    info = resolve_dataset(dataset_id)
+    H5AD_DIR.mkdir(parents=True, exist_ok=True)
+    dest = H5AD_DIR / f"{dataset_id}.h5ad"
+    started = time.perf_counter()
+    download(info["url"], dest, info.get("size") or 0)
+    download_seconds = round(time.perf_counter() - started, 2)
+
+    t0 = time.perf_counter()
+    adata = ad.read_h5ad(dest, backed="r")
+    obs, var = adata.obs, adata.var
+    report = {
+        "dataset": info,
+        "shape": [int(adata.n_obs), int(adata.n_vars)],
+        "obs_columns": list(obs.columns),
+        "var_columns": list(var.columns),
+        "var_names_head": [str(x) for x in adata.var_names[:5]],
+        "uns_keys": list(adata.uns.keys()),
+        "obsm_keys": list(adata.obsm.keys()),
+        "layers": list(adata.layers.keys()),
+        "raw": adata.raw is not None,
+        "x": _describe_matrix(adata.X, adata.n_obs, adata.n_vars),
+        "raw_x": (
+            _describe_matrix(adata.raw.X, adata.n_obs, adata.n_vars)
+            if adata.raw is not None
+            else None
+        ),
+        "group_candidates": {
+            column: int(obs[column].nunique(dropna=True))
+            for column in GROUP_CANDIDATES
+            if column in obs.columns
+        },
+        "obs_dtypes": {
+            column: str(obs[column].dtype)
+            for column in (
+                "cell_type_ontology_term_id",
+                "cell_type",
+                "is_primary_data",
+                "donor_id",
+                "tissue_ontology_term_id",
+            )
+            if column in obs.columns
+        },
+        "cell_type_ids": (
+            _top(obs["cell_type_ontology_term_id"])
+            if "cell_type_ontology_term_id" in obs.columns
+            else None
+        ),
+        "cell_type_labels": (
+            _top(obs["cell_type"]) if "cell_type" in obs.columns else None
+        ),
+        "is_primary_data": (
+            _top(obs["is_primary_data"]) if "is_primary_data" in obs.columns else None
+        ),
+        "tissue": (
+            _top(obs["tissue_ontology_term_id"], 5)
+            if "tissue_ontology_term_id" in obs.columns
+            else None
+        ),
+        "assay": (
+            _top(obs["assay_ontology_term_id"], 5)
+            if "assay_ontology_term_id" in obs.columns
+            else None
+        ),
+        "donors": (
+            int(obs["donor_id"].nunique()) if "donor_id" in obs.columns else None
+        ),
+        "download_seconds": download_seconds,
+        "inspect_seconds": round(time.perf_counter() - t0, 2),
+    }
+    del adata
+    gc.collect()
+    log.info(
+        "inspect done %s: %d cells x %d genes in %.2fs",
+        dataset_id,
+        report["shape"][0],
+        report["shape"][1],
+        report["inspect_seconds"],
+    )
+    return report
+
+
+def run_build(
+    dataset_id: str,
+    group_col: str | None = None,
+    k: int = 20,
+    cap: int = 2000,
+    min_cells: int = 20,
+    min_purity: float = 0.0,
+    min_genes: int = 200,
+    upload: bool = True,
+) -> dict:
+    started = time.perf_counter()
+    k = max(1, min(k, 50))
+    cap = max(100, min(cap, 5000))
+    log.info("build start dataset=%s group=%s k=%s cap=%s", dataset_id, group_col, k, cap)
+    info = resolve_dataset(dataset_id)
+    H5AD_DIR.mkdir(parents=True, exist_ok=True)
+    dest = H5AD_DIR / f"{dataset_id}.h5ad"
+
+    t0 = time.perf_counter()
+    download(info["url"], dest, info.get("size") or 0)
+    download_seconds = round(time.perf_counter() - t0, 2)
+    log.info("downloaded %s in %.2fs", dataset_id, download_seconds)
+
+    t0 = time.perf_counter()
+    adata = ad.read_h5ad(dest)
+    n_cells_total = int(adata.n_obs)
+    n_genes_total = int(adata.n_vars)
+    obs = adata.obs
+    group = pick_group_col(obs, group_col)
+    label = pick_label_col(obs, group)
+    src = adata.raw.to_adata() if adata.raw is not None else adata.copy()
+    del adata
+    gc.collect()
+    load_seconds = round(time.perf_counter() - t0, 2)
+    log.info(
+        "loaded %s: %d cells x %d genes in %.2fs",
+        dataset_id,
+        n_cells_total,
+        n_genes_total,
+        load_seconds,
+    )
+
+    obs = src.obs
+    mask = pd.Series(True, index=obs.index)
+    if "is_primary_data" in obs.columns:
+        column = obs["is_primary_data"]
+        if column.dtype == bool:
+            mask &= column.fillna(False)
+        else:
+            mask &= column.astype(str).str.lower().isin(["true", "1", "primary", "yes"])
+    mask &= obs[group].notna()
+    src = src[mask.to_numpy()].copy()
+    if src.n_obs == 0:
+        raise ValueError("no cells left after primary/group filtering")
+
+    labels = majority_labels(src.obs, group, label, min_cells, min_purity)
+    valid = set(labels[group].astype(str))
+    src = src[src.obs[group].astype(str).isin(valid)].copy()
+    if cap and src.n_obs > cap:
+        src = cap_per_group(src, group, cap)
+
+    sc.pp.filter_cells(src, min_genes=min_genes)
+    counts = src.obs[group].astype(str).value_counts()
+    keep = counts[counts >= 10].index
+    src = src[src.obs[group].astype(str).isin(keep)].copy()
+    if src.n_obs < 20:
+        raise ValueError("too few cells after filtering")
+
+    sc.pp.normalize_total(src, target_sum=1e4)
+    sc.pp.log1p(src)
+    src.obs[group] = pd.Categorical(src.obs[group].astype(str))
+    src.obs[group] = src.obs[group].cat.remove_unused_categories()
+    sc.tl.rank_genes_groups(src, groupby=group, method="wilcoxon", n_genes=min(50, src.n_vars))
+
+    result = src.uns["rank_genes_groups"]
+    names = pd.DataFrame(result["names"])
+    scores = pd.DataFrame(result["scores"])
+    logfc = pd.DataFrame(result["logfoldchanges"])
+    symbols = src.var["feature_name"].to_dict() if "feature_name" in src.var else {}
+
+    rows = []
+    for cluster in names.columns:
+        column = names.columns.get_loc(cluster)
+        for rank in range(min(k, names.shape[0])):
+            gene = names.iat[rank, column]
+            if pd.isna(gene):
+                continue
+            value = logfc.iat[rank, column]
+            rows.append(
+                {
+                    "cluster": str(cluster),
+                    "gene": str(gene),
+                    "symbol": symbols.get(gene),
+                    "score": float(scores.iat[rank, column]),
+                    "logfc": float(value) if not pd.isna(value) else None,
+                    "rank": rank + 1,
+                }
+            )
+    panel = pd.DataFrame(rows)
+    if panel.empty:
+        raise ValueError("empty panel")
+    log.info(
+        "DE done %s: %d clusters, %d cells used",
+        dataset_id,
+        panel["cluster"].nunique(),
+        src.n_obs,
+    )
+
+    labels_out = labels[labels[group].astype(str).isin(panel["cluster"].unique())].copy()
+    labels_out = labels_out.rename(columns={group: "cluster"})
+    for column in ("label", "n_majority", "n_total", "purity"):
+        if column not in labels_out.columns:
+            labels_out[column] = None
+    labels_out = labels_out[["cluster", "label", "n_majority", "n_total", "purity"]]
+
+    manifest = {
+        "dataset_id": dataset_id,
+        "title": info.get("title"),
+        "asset_url": info["url"],
+        "cell_count": info.get("cell_count"),
+        "schema_version": info.get("schema_version"),
+        "tissue": info.get("tissue"),
+        "assay": info.get("assay"),
+        "suspension_type": info.get("suspension_type"),
+        "disease": info.get("disease"),
+        "group_col": group,
+        "label_col": label,
+        "k": k,
+        "cap": cap,
+        "min_cells": min_cells,
+        "min_purity": min_purity,
+        "min_genes": min_genes,
+        "n_cells_total": n_cells_total,
+        "n_cells_used": int(src.n_obs),
+        "n_genes_total": n_genes_total,
+        "n_genes_used": int(src.n_vars),
+        "n_clusters": int(panel["cluster"].nunique()),
+        "download_seconds": download_seconds,
+        "load_seconds": load_seconds,
+        "build_seconds": round(time.perf_counter() - started, 2),
+        "peak_rss_gb": peak_rss_gb(),
+        "versions": {
+            "scanpy": _pkg_version("scanpy"),
+            "anndata": _pkg_version("anndata"),
+            "pandas": _pkg_version("pandas"),
+            "numpy": _pkg_version("numpy"),
+        },
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+    outdir = OUT_DIR / dataset_id
+    outdir.mkdir(parents=True, exist_ok=True)
+    panel.to_csv(outdir / "panels.csv", index=False)
+    labels_out.to_csv(outdir / "labels.csv", index=False)
+    (outdir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+    uploaded = False
+    hf_path = None
+    token = os.getenv("HF_TOKEN")
+    repo = os.getenv("HF_DATASET")
+    if upload and token and repo:
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=token)
+        api.create_repo(
+            repo_id=repo,
+            repo_type="dataset",
+            exist_ok=True,
+            private=os.getenv("HF_DATASET_PRIVATE", "1") == "1",
+        )
+        api.upload_folder(
+            folder_path=str(outdir),
+            repo_id=repo,
+            repo_type="dataset",
+            path_in_repo=f"panels/{dataset_id}",
+            commit_message=f"panels {dataset_id}",
+        )
+        uploaded = True
+        hf_path = f"{repo}/panels/{dataset_id}"
+        log.info("uploaded %s to %s", dataset_id, hf_path)
+    else:
+        log.warning("not uploaded %s: HF_TOKEN/HF_DATASET missing", dataset_id)
+
+    dest.unlink(missing_ok=True)
+    del src
+    gc.collect()
+
+    return {
+        "dataset_id": dataset_id,
+        "group_col": group,
+        "label_col": label,
+        "n_cells_total": n_cells_total,
+        "n_cells_used": manifest["n_cells_used"],
+        "n_genes_used": manifest["n_genes_used"],
+        "n_clusters": manifest["n_clusters"],
+        "k": k,
+        "cap": cap,
+        "download_seconds": download_seconds,
+        "load_seconds": load_seconds,
+        "build_seconds": manifest["build_seconds"],
+        "peak_rss_gb": manifest["peak_rss_gb"],
+        "uploaded": uploaded,
+        "hf_path": hf_path,
+        "local_dir": str(outdir),
+    }
+
+
+def _prune_jobs() -> None:
+    if len(_JOBS) <= MAX_JOBS:
+        return
+    for key in list(_JOBS)[: len(_JOBS) - MAX_JOBS]:
+        _JOBS.pop(key, None)
+
+
+def _run_job(job_id: str, params: dict) -> None:
+    _JOBS[job_id] = {"status": "running", "started": time.time(), "params": params}
+    log.info("job %s start %s", job_id, params)
+    try:
+        result = run_build(**params)
+        _JOBS[job_id] = {
+            "status": "done",
+            "started": _JOBS[job_id]["started"],
+            "finished": time.time(),
+            "params": params,
+            **result,
+        }
+        log.info("job %s done", job_id)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("build failed")
+        _JOBS[job_id] = {
+            "status": "error",
+            "started": _JOBS[job_id]["started"],
+            "finished": time.time(),
+            "params": params,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    finally:
+        _BUILD_LOCK.release()
+        _prune_jobs()
+
+
+# --------------------------------------------------------------------------- app
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    log.info("limits %s", json.dumps(limits()))
+    try:
+        log.info("startup probe %s", json.dumps(probe(50)))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("startup probe failed: %s", exc)
+    yield
+
+
+app = FastAPI(title="AnnotaCell Panel Builder", lifespan=lifespan)
+
+
+@app.get("/")
+def root() -> dict:
+    return {
+        "ok": True,
+        **limits(),
+        "endpoints": [
+            "/probe?mb=50",
+            "/datasets",
+            "/inspect?dataset_id=...",
+            "/build",
+            "/jobs/{job_id}",
+        ],
+    }
+
+
+@app.get("/probe")
+def probe_endpoint(mb: int = 50) -> dict:
+    return probe(mb)
+
+
+@app.get("/datasets")
+def datasets_endpoint() -> dict:
+    return RECOMMENDED
+
+
+@app.get("/inspect")
+def inspect_endpoint(dataset_id: str) -> dict:
+    try:
+        return inspect_dataset(dataset_id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}")
+
+
+@app.post("/build")
+def build_endpoint(
+    dataset_id: str,
+    group_col: str | None = None,
+    k: int = 20,
+    cap: int = 2000,
+    min_cells: int = 20,
+    min_purity: float = 0.0,
+    min_genes: int = 200,
+    upload: bool = True,
+    x_build_token: str | None = Header(default=None),
+) -> dict:
+    token = os.getenv("BUILD_TOKEN")
+    if token and x_build_token != token:
+        raise HTTPException(status_code=401, detail="bad build token")
+    if not _BUILD_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="a build is already running")
+    job_id = uuid.uuid4().hex[:8]
+    params = {
+        "dataset_id": dataset_id,
+        "group_col": group_col,
+        "k": k,
+        "cap": cap,
+        "min_cells": min_cells,
+        "min_purity": min_purity,
+        "min_genes": min_genes,
+        "upload": upload,
+    }
+    try:
+        threading.Thread(target=_run_job, args=(job_id, params), daemon=True).start()
+    except Exception:
+        _BUILD_LOCK.release()
+        raise
+    return {"job_id": job_id, "status": "running"}
+
+
+@app.get("/jobs/{job_id}")
+def job_endpoint(job_id: str) -> dict:
+    job = _JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="unknown job")
+    return job
