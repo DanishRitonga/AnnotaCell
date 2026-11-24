@@ -146,6 +146,17 @@ reconstructed 514/223 group split: model 0.807 top-1, `pc_wilson` alone 0.789,
 logistic 0.798, MLP 0.789, HistGBM 0.762; paired 6 vs 2, p = 0.29. Do not add
 capacity on this feature set.
 
+**Measured training surface (2026-11-24 panels):** 475 rows resolve against
+`/query` over 18 tissues, giving 15,105 (row, candidate) pairs; median 28
+eligible candidates per row; the truth passes the `n_present` gate in 416/475
+rows (87.6%). Excluding panels below 50% label coverage leaves 437 rows, 13
+tissues, 14,830 pairs, 391 top-1-reachable (89.5%); 46 rows have ≤1 eligible
+candidate and are excluded from ranking metrics. At ~15k pairs the M2 model
+stays GaussianNB — it also yields the log-odds margin the confidence contract
+needs — and the linear conditional logit is M3. No capacity or new feature
+family before the `gmax` skew is fixed: `pc_wilson` alone is within 0.018 of
+the three-feature model, so the current family is saturated.
+
 Next:
 
 1. **Formulation**: rank, don't classify. Conditional logit / pairwise linear
@@ -167,7 +178,11 @@ Next:
 - Stratify by purity and K; K ≤ 2 is largely unrecoverable.
 - Splits by dataset and donor, never by cluster.
 - Report the `pc_wilson`-only baseline alongside the model in every artifact.
-- The real-cluster number is the headline; 0.80 is a plumbing test.
+- Report **reachable rows** separately: a row whose truth fails the `n_present`
+  gate cannot be ranked top-1 (59/475 today). Report per-tissue tables; 5 of the
+  22 panels are below 50% label coverage and 46 rows have ≤1 eligible candidate.
+- The real-cluster number is the headline; 0.80 is a plumbing test (it came from
+  a marker-based split and does not transfer to these panels).
 
 ## 7. Bugs to fix before trusting outputs
 
