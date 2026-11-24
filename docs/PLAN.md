@@ -79,7 +79,7 @@ Pipeline per dataset:
 
 Panel filtering and label standardization happen in the ETL. Training only
 drops small or mixed clusters from `labels.csv` (`n_total`, `purity`) and
-panels with too few genes; it does not re-filter genes. All 13 panels were
+panels with too few genes; it does not re-filter genes. All 12 panels (thymus excluded) were
 rebuilt with the detection-aware selection on 2026-11-24; the audit passes
 (no join/ID/rank/threshold failures), labels are all CL ids, and cache
 coverage on the four label-mapped tissues is 69–86%.
@@ -105,13 +105,15 @@ Batch 1 (~7.4 GB, fits comfortably):
 | bone marrow | `cd2f23c1-aef1-48ae-8eb4-0bcf124e567d` | 263k | 34 | 4,926 / 33 |
 
 Batch 2 (~10.5 GB): brain `58f43044`, muscle `15d374d6`, adipose `ca46ffe6`,
-retina `5ed90bc0`, thymus `cda2c8cd`, breast snRNA `4ed927e9`.
+retina `5ed90bc0`, breast snRNA `4ed927e9`. Thymus `cda2c8cd` is excluded:
+the WMG 64-tissue vocabulary has no thymus term, so its panels cannot be
+served or trained.
 
-**Status 2026-11-24:** all 13 datasets rebuilt with the detection-aware
+**Status 2026-11-24:** all 12 datasets (thymus excluded) rebuilt with the detection-aware
 selection and standardized labels, 0 failures, 37 min. Panels total 7,874 rows;
 labels are `label_id`/`label_name` with CL ids; per-cluster rows range 2–20
 (thin clusters kept for the training filter). Peaks: lung 7.70, bone marrow
-7.70, retina/thymus/breast 13.15 GB. Cache coverage on the mapped tissues:
+7.70, retina/breast 13.15 GB. Cache coverage on the mapped tissues:
 skin 68.6%, spleen 86.1%, prostate 77.8%, bone marrow 77.1%; the other
 datasets need tissue-id mapping for the training feature fetch.
 `scripts/build_all.py --resume`/`--force` is the resumable driver.
@@ -122,7 +124,7 @@ HCL `2adb1f8a` (600k, microwell-seq, shallow). Use Colab Pro or a larger Space
 only if one becomes necessary.
 
 Independence (per the scouting tissue-id check): heart, prostate, muscle,
-adipose, retina, thymus, breast, esophagus, and brain `58f43044` sit outside the
+adipose, retina, breast, esophagus, and brain `58f43044` sit outside the
 15 marker-covered tissue ids; use them for the non-circular benchmark. Bone
 marrow, lung, spleen, pancreas, skin, and colon are in marker-covered tissues
 and serve training diversity plus `/markers` coverage.
@@ -202,7 +204,7 @@ Next:
 | milestone | output | acceptance |
 |---|---|---|
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
-| M1 | 13 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
+| M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation | ancestor@k, MRR, set coverage; `pc_wilson` baseline reported |
 | M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |

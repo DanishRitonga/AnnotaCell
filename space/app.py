@@ -94,7 +94,6 @@ RECOMMENDED = {
         {"id": "15d374d6-0dfd-4d8e-ade7-81f73dc921ee", "label": "muscle (202k)"},
         {"id": "ca46ffe6-0a26-4d8d-82fa-81722daf1102", "label": "adipose (166k)"},
         {"id": "5ed90bc0-12f3-4354-b314-0ce0dbb96458", "label": "retina (182k)"},
-        {"id": "cda2c8cd-be1c-42e5-b2cd-162caa1c4ce7", "label": "thymus (256k)"},
         {"id": "4ed927e9-c099-49af-b8ce-a2652d069333", "label": "breast snRNA (209k)"},
     ],
     "skip": [
