@@ -171,6 +171,20 @@ Next:
 4. **Complexity**: linear first; shallow GBM only after the benchmark shows a
    significant gap. No GMM/MLP/GNN.
 
+**Feature study (2026-11-24 panels, single-feature ranking over eligible
+candidates; ancestor@1 / exact@1 on leaf rows).** `log(pc)` 0.622/0.673,
+`pc_wilson` 0.597/0.643 (z = 1.0: 0.610), `sqrt(pc)` 0.605/0.638, raw `pc`
+0.589/0.618, `vote_frac` 0.456/0.477, `me_norm` 0.388–0.390/config,
+`n_sum`/`tpc_mean` 0.358 (collinear, ρ = 0.73). Mean beats max (0.597 vs
+0.368). Paired tests, exact@1 / ancestor@1: raw vs Wilson p = 0.27 / 0.69;
+raw vs `log(pc)` p = 0.013 / 0.035; Wilson vs `log(pc)` p = 0.31 / 0.17 —
+uncorrected, so suggestive, not settled. Feature
+ρ: pc family 0.92–1.00, `vote_frac` 0.75, `me_norm_global` vs `_tissue` 0.82.
+Consequences: the Wilson transform is defensive, not a ranking lever on this
+data; M2 ablates `{pc_wilson, me_norm, vote_frac}` against
+`{log(pc), me_norm, vote_frac}` on identical rows; add no cell-count features;
+the `gmax` fix is a correctness fix with no expected metric gain.
+
 ## 6. Evaluation
 
 - Primary: **ancestor@k**, MRR, set size/coverage, unreachable rate.
@@ -199,7 +213,12 @@ Next:
    all tissues; 51% of genes differ. Share one function and retrain.
 5. **Snapshot predicates**: `tissue_leaves`, `_universe`, and trainer reads are
    snapshot-blind; add filters and delete stale rows.
-6. **Tests** for 1–5 (small synthetic SQLite fixtures), then the CSV/benchmark
+6. **Training target for internal truths**: 244/475 resolvable rows have a
+   non-leaf `label_id` (only 232 are leaf candidates). `build_samples` adds the
+   truth as a candidate and marks it positive with a zero feature vector, but it
+   can never be a leaf candidate. Expand the positive to the descendant leaves
+   in the tissue (all 244 have ≥1) and score with ancestor@1, or drop the row.
+7. **Tests** for 1–6 (small synthetic SQLite fixtures), then the CSV/benchmark
    harness.
 
 **Accepted limitation (not fixed here): reference sparsity.** 475/578 (82%)
