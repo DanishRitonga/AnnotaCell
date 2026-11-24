@@ -185,7 +185,7 @@ data; M2 ablates `{pc_wilson, me_norm, vote_frac}` against
 `{log(pc), me_norm, vote_frac}` on identical rows; add no cell-count features;
 the `gmax` fix is a correctness fix with no expected metric gain.
 
-**Gene co-occurrence.** The snapshot supports a gene-gene similarity directly
+**Gene co-occurrence — deferred to M5, not part of M2.** The snapshot supports a gene-gene similarity directly
 (6,286 genes × 6,712 `(tissue, cell)` units; binarize `pc ≥ 0.1` into bitmasks,
 Jaccard in ~8 s). Panel genes are far more co-occurring than random 20-gene
 sets: median pairwise Jaccard 0.18 vs 0.06. But coherence is *not* quality —
@@ -194,11 +194,20 @@ panels are broad shared programs that fail to separate neighbours. Gene
 specificity is the real signal: ρ(mean hubness, top-1) = −0.169 (0.68 top-1 in
 the most specific quartile, 0.41 in the most ubiquitous). IDF weighting
 (`log(units / gene frequency)`) transfers weakly: `vote_frac` +0.058 ancestor@1
-(0.456→0.514), `pc_wilson` +0.008, `me_norm` worse. Decisions: no panel-coherence
-gate; IDF only as an M2 arm for the vote feature; the productive use of
-co-occurrence is *gene-level* outlier detection (a gene whose neighbourhood
-disagrees with the panel is a likely ambient/donor swap), not panel clustering.
-Weights must come from the pinned snapshot, same rule as `gmax`.
+(0.456→0.514), `pc_wilson` +0.008, `me_norm` worse. Deferred design: no
+panel-coherence gate; IDF only as an arm for the vote feature; the productive
+use of co-occurrence is *gene-level* outlier detection (a gene whose
+neighbourhood disagrees with the panel is a likely ambient/donor swap), not
+panel clustering. Weights must come from the pinned snapshot, same rule as
+`gmax`.
+
+Open feasibility question for M5: ground the panel in pathways rather than
+single genes (Reactome/GO), so a 20-gene panel becomes ~5 pathway memberships
+with coverage-based scores. That is robust to the ~28% missing genes and easier
+to interpret, but only if pathway coverage of the panel genes is high and the
+pathway release is pinned alongside the snapshot — otherwise it introduces a
+second, unpinned reference and a new hand-set weight surface. Measure pathway
+coverage before building.
 
 **Levels of prediction.** Predict every level at once, but from one leaf-level
 score, not from level-specific classifiers. Emit a hierarchy-consistent
@@ -298,6 +307,7 @@ only: does the model rank better with more examples per tissue?
 | M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
 | M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
+| M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 
 ## 10. Risks
 
