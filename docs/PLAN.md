@@ -216,8 +216,10 @@ the `gmax` fix is a correctness fix with no expected metric gain.
 6. **Training target for internal truths**: 244/475 resolvable rows have a
    non-leaf `label_id` (only 232 are leaf candidates). `build_samples` adds the
    truth as a candidate and marks it positive with a zero feature vector, but it
-   can never be a leaf candidate. Expand the positive to the descendant leaves
-   in the tissue (all 244 have ≥1) and score with ancestor@1, or drop the row.
+   can never be a leaf candidate. Each has ≥1 descendant leaf in the tissue
+   (median 2, max 36; 72 have exactly 1, so they are leaf-equivalent). Expand
+   the positive to the descendant leaves and score with ancestor@1, or drop the
+   row; 102 further rows have no leaf candidate at all and are unreachable.
 7. **Tests** for 1–6 (small synthetic SQLite fixtures), then the CSV/benchmark
    harness.
 
