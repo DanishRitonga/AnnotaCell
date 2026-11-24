@@ -86,3 +86,15 @@ Train on `(dataset, tissue, cluster)` rows, fetching features for that tissue.
 Training should not re-filter genes. It should only drop small or mixed
 clusters using the labels (`n_total`, `purity`) and the number of panel genes
 per cluster.
+
+## Reference join (required)
+
+Before training, join every `(tissue_id, label_id)` to the `expression` table and
+drop rows with no reference row — `tissue_leaves(tissue_id)` cannot contain a
+label the matrix lacks, so those rows have no features and poison the fit.
+Measured on the 2026-11-24 panels: 475/578 rows (82%) resolve; 78 of the 82
+missing labels exist under other tissues, 4 are absent from WMG entirely.
+Coverage is complete for 15/22 tissue panels but near-zero for the metatissue
+splits (`nervous system` 1/59, `hindlimb` 11/30, `sensory system` 7/18,
+`omentum` 8/15). Report the dropped fraction per dataset in the run manifest;
+a panel below ~50% coverage is not trainable as-is.

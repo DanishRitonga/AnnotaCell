@@ -184,7 +184,13 @@ Next:
    all tissues; 51% of genes differ. Share one function and retrain.
 5. **Snapshot predicates**: `tissue_leaves`, `_universe`, and trainer reads are
    snapshot-blind; add filters and delete stale rows.
-6. **Tests** for 1–5 (small synthetic SQLite fixtures), then the CSV/benchmark
+6. **Reference sparsity**: 475/578 (82%) emitted `(tissue_id, label_id)` pairs
+   exist in `/query`; 78 of the 82 missing labels exist under other tissues and
+   4 are absent from WMG entirely. 15/22 tissue panels are fully covered, but
+   the metatissue splits are not (`nervous system` 1/59, `hindlimb` 11/30,
+   `sensory system` 7/18, `omentum` 8/15). Join labels to `expression` before
+   training and drop unscoreable rows; they have no feature vector.
+7. **Tests** for 1–6 (small synthetic SQLite fixtures), then the CSV/benchmark
    harness.
 
 ## 8. Repository
