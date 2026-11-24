@@ -185,6 +185,21 @@ data; M2 ablates `{pc_wilson, me_norm, vote_frac}` against
 `{log(pc), me_norm, vote_frac}` on identical rows; add no cell-count features;
 the `gmax` fix is a correctness fix with no expected metric gain.
 
+**Gene co-occurrence.** The snapshot supports a gene-gene similarity directly
+(6,286 genes × 6,712 `(tissue, cell)` units; binarize `pc ≥ 0.1` into bitmasks,
+Jaccard in ~8 s). Panel genes are far more co-occurring than random 20-gene
+sets: median pairwise Jaccard 0.18 vs 0.06. But coherence is *not* quality —
+ρ(panel coherence, top-1) = −0.105 (top quartile 0.55 vs bottom 0.69): coherent
+panels are broad shared programs that fail to separate neighbours. Gene
+specificity is the real signal: ρ(mean hubness, top-1) = −0.169 (0.68 top-1 in
+the most specific quartile, 0.41 in the most ubiquitous). IDF weighting
+(`log(units / gene frequency)`) transfers weakly: `vote_frac` +0.058 ancestor@1
+(0.456→0.514), `pc_wilson` +0.008, `me_norm` worse. Decisions: no panel-coherence
+gate; IDF only as an M2 arm for the vote feature; the productive use of
+co-occurrence is *gene-level* outlier detection (a gene whose neighbourhood
+disagrees with the panel is a likely ambient/donor swap), not panel clustering.
+Weights must come from the pinned snapshot, same rule as `gmax`.
+
 **Levels of prediction.** Predict every level at once, but from one leaf-level
 score, not from level-specific classifiers. Emit a hierarchy-consistent
 distribution over the tissue's ancestor closure: `p(node) = Σ p(leaf)` over
