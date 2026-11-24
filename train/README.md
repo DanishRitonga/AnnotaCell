@@ -69,18 +69,15 @@ Record a manifest per run (dataset id, snapshot, tissue, n cells, donors,
 label source, panel K, gene coverage). The cache is mutable: prediction and
 verification write through, so "same snapshot" does not mean "same inputs".
 
-## Panel filtering (training input)
+## Panel selection (ETL-side)
 
-The Space builder ranks by Wilcoxon score; at large n that puts ribosomal and
-mitochondrial genes above real markers. `/markers` avoids this with:
+The Space builder now applies the ribosome/mitochondrion blacklist
+(`space/marker_gene_blacklist.txt`, 3,956 Ensembl IDs annotated with GO:0005840
+and GO:0005739) and keeps `logFC >= 0.5`, `nnz >= min(25, n_cells)`,
+`pct_group >= 0.1`, and `pct_rest <= 0.5`, ranked by `logFC`, top `k` per cluster.
+The panels are `cluster,gene,symbol,score,logfc,rank`; labels are
+`cluster,label_id,label_name,n_majority,n_total,purity`.
 
-- a blacklist of Ensembl genes annotated with GO:0005840 (ribosome) and
-  GO:0005739 (mitochondrion): `marker_gene_blacklist.txt` (3,956 IDs, copied
-  from `chanzuckerberg/single-cell-data-portal`; the human subset is `ENSG…`);
-- effect-size ranking (Cohen's d, bootstrapped lower percentile) instead of
-  significance: `marker_score > 0.5`, `nnz >= 25`, top 100 per group;
-- `specificity` = fraction of other non-colinear cell types with a lower effect.
-
-For the current panels: drop genes in the blacklist and rank by `logfc` (the
-column is present), not `score`; take the top K. Future Space builds should
-apply the same filter before writing panels.
+Training should not re-filter genes. It should only drop small or mixed
+clusters using the labels (`n_total`, `purity`) and the number of panel genes
+per cluster.

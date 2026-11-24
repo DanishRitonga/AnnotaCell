@@ -67,16 +67,22 @@ Pipeline per dataset:
 4. pick a cluster column (`clusters.high.res`, `clusters.low.res`,
    `integrated_snn_res.0.1`, `leiden`, else cell type);
 5. cap at 2,000 cells per cluster;
-6. normalize/log1p, Wilcoxon one-vs-rest; rank by `logfc` after dropping the
-   ribosome/mitochondrion blacklist (`train/marker_gene_blacklist.txt`), top 50;
-7. write `panels.csv` (`cluster,gene,symbol,score,logfc,rank`),
-   `labels.csv` (`cluster,label,n_majority,n_total,purity`), `manifest.json`;
+6. normalize/log1p, Wilcoxon one-vs-rest; drop the ribosome/mitochondrion
+   blacklist (`space/marker_gene_blacklist.txt`), keep `logfc >= 0.5`,
+   `nnz >= min(25, n_cells)`, `pct_group >= 0.1`, `pct_rest <= 0.5`, take the
+   top `k` by `logfc`;
+7. write `panels.csv` (`cluster,gene,symbol,score,logfc,pct_group,pct_rest,rank`),
+   `labels.csv` (`cluster,label_id,label_name,n_majority,n_total,purity`),
+   `manifest.json`;
 8. upload to `HF_DATASET/panels/{dataset_id}`;
 9. delete the H5AD.
 
-The current builder still ranks by Wilcoxon `score`; existing panels are
-re-filtered and re-ranked by `logfc` in the training pipeline. Update the
-builder before the next dataset batch.
+Panel filtering and label standardization happen in the ETL. Training only
+drops small or mixed clusters from `labels.csv` (`n_total`, `purity`) and
+panels with too few genes; it does not re-filter genes. All 13 panels were
+rebuilt with the detection-aware selection on 2026-11-24; the audit passes
+(no join/ID/rank/threshold failures), labels are all CL ids, and cache
+coverage on the four label-mapped tissues is 69–86%.
 
 The Space code is `space/` (`app.py`, `Dockerfile`, `requirements.txt`,
 `README.md`). `/inspect` reports the h5ad structure (obs/var columns, raw vs X,
@@ -101,12 +107,14 @@ Batch 1 (~7.4 GB, fits comfortably):
 Batch 2 (~10.5 GB): brain `58f43044`, muscle `15d374d6`, adipose `ca46ffe6`,
 retina `5ed90bc0`, thymus `cda2c8cd`, breast snRNA `4ed927e9`.
 
-**Status 2026-11-23:** all 13 datasets built and uploaded, 0 failures, 23.5 min
-total. Peaks: lung 7.62, bone marrow 7.78, muscle 7.78, retina 13.04, thymus
-13.04, breast 13.04 GB. Retina failed under the old full-load path and passed
-after the backed loader (its 13 GB is the no-`raw` `to_memory()` path).
-`scripts/build_all.py --resume` is the resumable driver; it skips existing
-manifests and records failures.
+**Status 2026-11-24:** all 13 datasets rebuilt with the detection-aware
+selection and standardized labels, 0 failures, 37 min. Panels total 7,874 rows;
+labels are `label_id`/`label_name` with CL ids; per-cluster rows range 2–20
+(thin clusters kept for the training filter). Peaks: lung 7.70, bone marrow
+7.70, retina/thymus/breast 13.15 GB. Cache coverage on the mapped tissues:
+skin 68.6%, spleen 86.1%, prostate 77.8%, bone marrow 77.1%; the other
+datasets need tissue-id mapping for the training feature fetch.
+`scripts/build_all.py --resume`/`--force` is the resumable driver.
 
 Skip on the Space: Tabula Sapiens `53d208b0` (1.14M / 45 GB), blood eQTL
 `3faad104` (1.25M), breast `55003f67` (2.13M), immune `fd072bc3` (908k),
@@ -194,7 +202,7 @@ Next:
 | milestone | output | acceptance |
 |---|---|---|
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
-| M1 | 13 datasets (done 2026-11-23) | panels/labels in the HF Dataset; manifests with peak RSS |
+| M1 | 13 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation | ancestor@k, MRR, set coverage; `pc_wilson` baseline reported |
 | M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |

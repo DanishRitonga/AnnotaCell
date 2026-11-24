@@ -9,7 +9,12 @@ pinned: false
 
 Downloads a CELLxGENE Discover dataset, extracts raw counts, runs one-vs-rest
 Wilcoxon on an existing cluster column, and emits `panels.csv`, `labels.csv`
-and `manifest.json`. Built for a 2 vCPU / 16 GB Docker Space.
+and `manifest.json`. Panel selection is ETL-side: drop the ribosome/mitochondrion
+blacklist (`marker_gene_blacklist.txt`), keep `logFC >= 0.5`,
+`nnz >= min(25, n_cells)`, `pct_group >= 0.1`, and `pct_rest <= 0.5`, then take
+the top `k` by `logFC`. Labels are standardized as
+`cluster,label_id,label_name,n_majority,n_total,purity`. Built for a 2 vCPU /
+16 GB Docker Space.
 
 ## Endpoints
 
@@ -30,7 +35,7 @@ and `manifest.json`. Built for a 2 vCPU / 16 GB Docker Space.
   then cell type
 - `k` — top genes per cluster (default 20, max 50)
 - `cap` — max cells per cluster before DE (default 2000)
-- `min_cells` — minimum cells per cluster (default 20)
+- `min_cells` — minimum cells per cluster (default 3; small clusters are kept)
 - `min_purity` — minimum majority-label fraction (default 0.0)
 - `min_genes` — minimum genes per cell (default 200)
 - `upload` — upload artifacts to the HF dataset (default true)

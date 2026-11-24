@@ -73,6 +73,12 @@ GROUP_CANDIDATES = [
     "cell_type",
 ]
 
+BLACKLIST_PATH = Path(__file__).with_name("marker_gene_blacklist.txt")
+try:
+    MARKER_BLACKLIST = {item for item in BLACKLIST_PATH.read_text().strip().split(",") if item}
+except OSError:
+    MARKER_BLACKLIST = set()
+
 RECOMMENDED = {
     "batch1": [
         {"id": "b796f27e-e191-4f2d-b40c-e6ac58163b4e", "label": "skin (24k, smoke test)"},
@@ -270,44 +276,67 @@ def pick_group_col(obs: pd.DataFrame, preferred: str | None = None) -> str:
     )
 
 
-def pick_label_col(obs: pd.DataFrame, group: str | None = None) -> str | None:
-    for column in ("cell_type_ontology_term_id", "cell_type"):
-        if column in obs.columns and column != group:
-            return column
-    return None
+def _mode(series: pd.Series) -> str | None:
+    values = series.dropna()
+    if values.empty:
+        return None
+    mode = values.mode()
+    return str(mode.iloc[0]) if not mode.empty else None
+
+
+def label_columns(obs: pd.DataFrame, group: str) -> tuple[str | None, str | None, bool]:
+    id_col = (
+        "cell_type_ontology_term_id"
+        if "cell_type_ontology_term_id" in obs.columns
+        else ("cell_type" if "cell_type" in obs.columns else None)
+    )
+    name_col = "cell_type" if "cell_type" in obs.columns else id_col
+    return id_col, name_col, group == id_col
 
 
 def majority_labels(
-    obs: pd.DataFrame, group: str, label: str | None, min_cells: int, min_purity: float
+    obs: pd.DataFrame,
+    group: str,
+    id_col: str | None,
+    name_col: str | None,
+    group_is_id: bool,
+    min_cells: int,
+    min_purity: float,
 ) -> pd.DataFrame:
-    if label == group:
-        label = None
-    if label is None:
+    if id_col is None:
         frame = obs.groupby(group, observed=True).size().rename("n_total").reset_index()
-        frame["label"] = (
-            frame[group].astype(str)
-            if group in ("cell_type_ontology_term_id", "cell_type")
-            else None
-        )
+        frame["label_id"] = None
+        frame["label_name"] = None
+        frame["n_majority"] = frame["n_total"]
+        frame["purity"] = 1.0
+    elif group_is_id:
+        frame = obs.groupby(group, observed=True).size().rename("n_total").reset_index()
+        names = obs.groupby(group, observed=True)[name_col].agg(_mode)
+        frame["label_id"] = frame[group].astype(str)
+        frame["label_name"] = frame[group].map(names)
         frame["n_majority"] = frame["n_total"]
         frame["purity"] = 1.0
     else:
-        counts = obs.groupby([group, label], observed=True).size().rename("n").reset_index()
+        counts = obs.groupby([group, id_col], observed=True).size().rename("n").reset_index()
         totals = counts.groupby(group, observed=True)["n"].sum().rename("n_total").reset_index()
+        names = obs.groupby(id_col, observed=True)[name_col].agg(_mode)
         known = counts[
-            ~counts[label].astype(str).str.lower().isin(["unknown", "na", ""])
+            ~counts[id_col].astype(str).str.lower().isin(["unknown", "na", ""])
         ]
         if known.empty:
             raise ValueError("no known cell-type labels")
         frame = (
             known.sort_values("n", ascending=False)
             .drop_duplicates(group)
-            .rename(columns={label: "label", "n": "n_majority"})
+            .rename(columns={id_col: "label_id", "n": "n_majority"})
         )
+        frame["label_name"] = frame["label_id"].map(names)
         frame = frame.merge(totals, on=group, how="left")
         frame["purity"] = frame["n_majority"] / frame["n_total"]
     frame = frame[
-        (frame["n_total"] >= min_cells) & (frame["purity"] >= min_purity)
+        ~frame["label_id"].astype(str).str.lower().isin(["unknown", "na"])
+        & (frame["n_total"] >= min_cells)
+        & (frame["purity"] >= min_purity)
     ].reset_index(drop=True)
     if frame.empty:
         raise ValueError("no clusters passed min_cells/min_purity")
@@ -442,7 +471,7 @@ def run_build(
     group_col: str | None = None,
     k: int = 20,
     cap: int = 2000,
-    min_cells: int = 20,
+    min_cells: int = 3,
     min_purity: float = 0.0,
     min_genes: int = 200,
     upload: bool = True,
@@ -466,7 +495,8 @@ def run_build(
     n_genes_total = int(adata.n_vars)
     obs = adata.obs
     group = pick_group_col(obs, group_col)
-    label = pick_label_col(obs, group)
+    label_id_col, label_name_col, group_is_id = label_columns(obs, group)
+    label = label_id_col or group
     mask = pd.Series(True, index=obs.index)
     if "is_primary_data" in obs.columns:
         column = obs["is_primary_data"]
@@ -494,7 +524,9 @@ def run_build(
     if src.n_obs == 0:
         raise ValueError("no cells left after primary/group filtering")
 
-    labels = majority_labels(src.obs, group, label, min_cells, min_purity)
+    labels = majority_labels(
+        src.obs, group, label_id_col, label_name_col, group_is_id, min_cells, min_purity
+    )
     valid = set(labels[group].astype(str))
     src = src[src.obs[group].astype(str).isin(valid)].copy()
     if cap and src.n_obs > cap:
@@ -502,7 +534,7 @@ def run_build(
 
     sc.pp.filter_cells(src, min_genes=min_genes)
     counts = src.obs[group].astype(str).value_counts()
-    keep = counts[counts >= 10].index
+    keep = counts[counts >= 3].index
     src = src[src.obs[group].astype(str).isin(keep)].copy()
     if src.n_obs < 20:
         raise ValueError("too few cells after filtering")
@@ -511,48 +543,67 @@ def run_build(
     sc.pp.log1p(src)
     src.obs[group] = pd.Categorical(src.obs[group].astype(str))
     src.obs[group] = src.obs[group].cat.remove_unused_categories()
-    sc.tl.rank_genes_groups(src, groupby=group, method="wilcoxon", n_genes=min(50, src.n_vars))
+    sc.tl.rank_genes_groups(
+        src, groupby=group, method="wilcoxon", n_genes=src.n_vars, pts=True
+    )
 
-    result = src.uns["rank_genes_groups"]
-    names = pd.DataFrame(result["names"])
-    scores = pd.DataFrame(result["scores"])
-    logfc = pd.DataFrame(result["logfoldchanges"])
+    group_sizes = src.obs[group].astype(str).value_counts()
     symbols = src.var["feature_name"].to_dict() if "feature_name" in src.var else {}
 
     rows = []
-    for cluster in names.columns:
-        column = names.columns.get_loc(cluster)
-        for rank in range(min(k, names.shape[0])):
-            gene = names.iat[rank, column]
-            if pd.isna(gene):
-                continue
-            value = logfc.iat[rank, column]
+    for cluster in src.obs[group].cat.categories:
+        n_cells = int(group_sizes.get(str(cluster), 0))
+        if n_cells == 0:
+            continue
+        frame = sc.get.rank_genes_groups_df(src, group=cluster)
+        frame = frame.rename(
+            columns={
+                "names": "gene",
+                "logfoldchanges": "logfc",
+                "pct_nz_group": "pct_group",
+                "pct_nz_reference": "pct_rest",
+            }
+        )
+        frame["gene"] = frame["gene"].astype(str)
+        frame["nnz"] = frame["pct_group"] * n_cells
+        frame = frame[~frame["gene"].isin(MARKER_BLACKLIST)]
+        frame = frame[
+            frame["logfc"].notna()
+            & (frame["logfc"] >= 0.5)
+            & (frame["nnz"] >= min(25, n_cells))
+            & (frame["pct_group"] >= 0.1)
+            & (frame["pct_rest"] <= 0.5)
+        ]
+        frame = frame.sort_values("logfc", ascending=False).head(k)
+        for rank, row in enumerate(frame.itertuples(index=False), start=1):
             rows.append(
                 {
                     "cluster": str(cluster),
-                    "gene": str(gene),
-                    "symbol": symbols.get(gene),
-                    "score": float(scores.iat[rank, column]),
-                    "logfc": float(value) if not pd.isna(value) else None,
-                    "rank": rank + 1,
+                    "gene": row.gene,
+                    "symbol": symbols.get(row.gene),
+                    "score": float(row.scores),
+                    "logfc": float(row.logfc),
+                    "pct_group": float(row.pct_group),
+                    "pct_rest": float(row.pct_rest),
+                    "rank": rank,
                 }
             )
     panel = pd.DataFrame(rows)
     if panel.empty:
         raise ValueError("empty panel")
     log.info(
-        "DE done %s: %d clusters, %d cells used",
+        "DE done %s: %d clusters, %d cells used, %d panel rows",
         dataset_id,
         panel["cluster"].nunique(),
         src.n_obs,
+        len(panel),
     )
 
     labels_out = labels[labels[group].astype(str).isin(panel["cluster"].unique())].copy()
     labels_out = labels_out.rename(columns={group: "cluster"})
-    for column in ("label", "n_majority", "n_total", "purity"):
-        if column not in labels_out.columns:
-            labels_out[column] = None
-    labels_out = labels_out[["cluster", "label", "n_majority", "n_total", "purity"]]
+    labels_out = labels_out[
+        ["cluster", "label_id", "label_name", "n_majority", "n_total", "purity"]
+    ]
 
     manifest = {
         "dataset_id": dataset_id,
@@ -566,6 +617,12 @@ def run_build(
         "disease": info.get("disease"),
         "group_col": group,
         "label_col": label,
+        "label_name_col": label_name_col,
+        "panel_selection": (
+            "blacklist + logfc>=0.5 + nnz>=min(25,n_cells) + "
+            "pct_group>=0.1 + pct_rest<=0.5, top k by logfc"
+        ),
+        "blacklist_genes": len(MARKER_BLACKLIST),
         "k": k,
         "cap": cap,
         "min_cells": min_cells,
@@ -630,6 +687,7 @@ def run_build(
         "dataset_id": dataset_id,
         "group_col": group,
         "label_col": label,
+        "label_name_col": label_name_col,
         "n_cells_total": n_cells_total,
         "n_cells_used": manifest["n_cells_used"],
         "n_genes_used": manifest["n_genes_used"],
@@ -735,7 +793,7 @@ def build_endpoint(
     group_col: str | None = None,
     k: int = 20,
     cap: int = 2000,
-    min_cells: int = 20,
+    min_cells: int = 3,
     min_purity: float = 0.0,
     min_genes: int = 200,
     upload: bool = True,
