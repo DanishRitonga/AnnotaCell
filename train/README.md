@@ -75,8 +75,13 @@ The Space builder now applies the ribosome/mitochondrion blacklist
 (`space/marker_gene_blacklist.txt`, 3,956 Ensembl IDs annotated with GO:0005840
 and GO:0005739) and keeps `logFC >= 0.5`, `nnz >= min(25, n_cells)`,
 `pct_group >= 0.1`, and `pct_rest <= 0.5`, ranked by `logFC`, top `k` per cluster.
-The panels are `cluster,gene,symbol,score,logfc,rank`; labels are
-`cluster,label_id,label_name,n_majority,n_total,purity`.
+Panels are written per coarse tissue under `panels/{dataset_id}/{tissue_slug}/`,
+because a single dataset can mix tissues and the tissue is a mandatory model
+prior. Each directory holds `panels.csv`
+(`cluster,gene,symbol,score,logfc,pct_group,pct_rest,rank`), `labels.csv`
+(`cluster,tissue_id,tissue_name,label_id,label_name,n_majority,n_total,purity`),
+and `manifest.json`; the dataset root `manifest.json` lists the tissues.
+Train on `(dataset, tissue, cluster)` rows, fetching features for that tissue.
 
 Training should not re-filter genes. It should only drop small or mixed
 clusters using the labels (`n_total`, `purity`) and the number of panel genes
