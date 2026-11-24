@@ -155,6 +155,11 @@ RECOMMENDED = {
     ],
 }
 
+
+class EmptyTissue(Exception):
+    """A per-tissue build produced no usable rows; skip it, not the dataset."""
+
+
 _DATASETS: dict[str, dict] | None = None
 _DATASETS_TS = 0.0
 _BUILD_LOCK = threading.Lock()
@@ -389,7 +394,7 @@ def majority_labels(
         & (frame["purity"] >= min_purity)
     ].reset_index(drop=True)
     if frame.empty:
-        raise ValueError("no clusters passed min_cells/min_purity")
+        raise EmptyTissue("no clusters passed min_cells/min_purity")
     return frame
 
 
@@ -560,10 +565,36 @@ def run_build(
         else:
             mask &= column.astype(str).str.lower().isin(["true", "1", "primary", "yes"])
     mask &= obs[group].notna()
-    if tissue_filter:
-        if "tissue_ontology_term_id" not in obs.columns:
+    if "tissue_ontology_term_id" not in obs.columns:
+        if tissue_filter:
             raise ValueError("dataset has no tissue_ontology_term_id")
-        mask &= obs["tissue_ontology_term_id"].map(coarse_tissue).eq(tissue_filter)
+        tissue_series = pd.Series([None] * int(mask.sum()), index=obs.index[mask])
+    else:
+        coarse = obs["tissue_ontology_term_id"].map(coarse_tissue)
+        if tissue_filter:
+            mask &= coarse.eq(tissue_filter)
+        tissue_series = coarse[mask]
+    n_tissues = int(tissue_series.dropna().nunique())
+    unmapped_cells = int(tissue_series.isna().sum())
+    if n_tissues >= 1 and tissue_filter is None:
+        load_seconds = round(time.perf_counter() - t0, 2)
+        del obs, adata
+        gc.collect()
+        log.info("multi-tissue %s: %d coarse tissues", dataset_id, n_tissues)
+        return _run_multi(
+            dataset_id,
+            info,
+            group_col,
+            k,
+            cap,
+            min_cells,
+            min_purity,
+            min_genes,
+            upload,
+            download_seconds,
+            load_seconds,
+            started,
+        )
     adata = adata[mask.to_numpy()]
     if adata.raw is not None:
         src = adata.raw.to_adata()
@@ -625,7 +656,7 @@ def run_build(
     keep = counts[counts >= 3].index
     src = src[src.obs[group].astype(str).isin(keep)].copy()
     if src.n_obs < 20:
-        raise ValueError("too few cells after filtering")
+        raise EmptyTissue("too few cells after filtering")
 
     sc.pp.normalize_total(src, target_sum=1e4)
     sc.pp.log1p(src)
@@ -678,7 +709,7 @@ def run_build(
             )
     panel = pd.DataFrame(rows)
     if panel.empty:
-        raise ValueError("empty panel")
+        raise EmptyTissue("empty panel")
     log.info(
         "DE done %s: %d clusters, %d cells used, %d panel rows",
         dataset_id,
@@ -855,7 +886,16 @@ def _run_multi(
     dest = H5AD_DIR / f"{dataset_id}.h5ad"
     download(info["url"], dest, info.get("size") or 0)
     obs = ad.read_h5ad(dest, backed="r").obs
-    series = obs["tissue_ontology_term_id"].map(coarse_tissue)
+    group = pick_group_col(obs, group_col)
+    mask = pd.Series(True, index=obs.index)
+    if "is_primary_data" in obs.columns:
+        column = obs["is_primary_data"]
+        if column.dtype == bool:
+            mask &= column.fillna(False)
+        else:
+            mask &= column.astype(str).str.lower().isin(["true", "1", "primary", "yes"])
+    mask &= obs[group].notna()
+    series = obs["tissue_ontology_term_id"].map(coarse_tissue)[mask]
     counts = series.dropna().value_counts()
     unmapped = int(series.isna().sum())
     del obs
@@ -867,8 +907,8 @@ def _run_multi(
         if n < min_cells:
             skipped.append({"tissue_id": tid, "n_cells": int(n)})
             continue
-        results.append(
-            run_build(
+        try:
+            result = run_build(
                 dataset_id,
                 group_col=group_col,
                 k=k,
@@ -883,7 +923,10 @@ def _run_multi(
                 output_slug=_slug(tid),
                 keep_h5ad=True,
             )
-        )
+        except EmptyTissue as exc:
+            skipped.append({"tissue_id": tid, "n_cells": int(n), "reason": str(exc)})
+            continue
+        results.append(result)
     if not results:
         raise ValueError("no tissue passed min_cells/min_purity")
     root = OUT_DIR / dataset_id
