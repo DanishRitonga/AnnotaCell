@@ -113,13 +113,19 @@ retina `5ed90bc0`, breast snRNA `4ed927e9`. Thymus `cda2c8cd` is excluded:
 the WMG 64-tissue vocabulary has no thymus term, so its panels cannot be
 served or trained.
 
-**Status 2026-11-24:** all 12 datasets (thymus excluded) rebuilt with the detection-aware
-selection and standardized labels, 0 failures, 37 min. Panels total 7,874 rows;
-labels are `label_id`/`label_name` with CL ids; per-cluster rows range 2–20
-(thin clusters kept for the training filter). Peaks: lung 7.70, bone marrow
-7.70, retina/breast 13.15 GB. Cache coverage on the mapped tissues:
-skin 68.6%, spleen 86.1%, prostate 77.8%, bone marrow 77.1%; the other
-datasets need tissue-id mapping for the training feature fetch.
+**Status 2026-11-24:** all 12 datasets (thymus excluded) rebuilt with the
+detection-aware selection, per-tissue split, and standardized labels: 22 tissue
+panels, 578 clusters, 10,619 panel rows, 0 failures, 29 min. 513,153 of
+1,741,282 cells survive the primary-data/QC/cap filters. Multi-tissue splits:
+brain → `brain` + `nervous system`; retina → `sensory system` + `vasculature` +
+`nervous system`; adipose → `adipose tissue` + `omentum`; breast → `heart`,
+`hindlimb`, `breast`, `esophagus`, `lung`, `mucosa`, `prostate gland`.
+Peaks: brain 10.53 GB, retina/breast 9.32, bone marrow 7.99, lung 6.33.
+70,709 lung cells (`bronchus`, `trachea`) have no ancestor among the 64 WMG
+terms `/query` accepts, so they are dropped and counted in `unmapped_cells`.
+Labels carry `cluster,tissue_id,tissue_name,label_id,label_name,n_majority,n_total,purity`
+and panels `cluster,gene,symbol,score,logfc,pct_group,pct_rest,rank`; per-cluster
+rows range 1–20. Thin clusters (3–4 genes) are kept for the training filter.
 `scripts/build_all.py --resume`/`--force` is the resumable driver.
 
 Skip on the Space: Tabula Sapiens `53d208b0` (1.14M / 45 GB), blood eQTL
