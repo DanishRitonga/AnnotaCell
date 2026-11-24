@@ -185,6 +185,19 @@ data; M2 ablates `{pc_wilson, me_norm, vote_frac}` against
 `{log(pc), me_norm, vote_frac}` on identical rows; add no cell-count features;
 the `gmax` fix is a correctness fix with no expected metric gain.
 
+**Level of prediction.** Do not add internal nodes to the candidate set. Row
+split of the 578 label rows: 232 leaf candidates, 243 parents whose leaves are
+in the tissue matrix, 103 absent from the matrix entirely (no parent candidate
+rescues them — not one is present as a non-leaf either). For the 243 parents,
+`/query` `is_rollup` already aggregates the children, so scoring the parent
+independently duplicates evidence and is not on the same scale (parent `n`/`pc`
+are sums). 72 of the 243 have a single child, so node-level output equals
+leaf-level output there. Choose the level in the **output**: aggregate leaf
+scores up the ancestor closure (`build_lineage`) and let the calibrated set at
+target coverage collapse to an ancestor (M3). Revisit a node-level second stage
+only if the benchmark shows the right ancestor present in the leaf ranking but
+misranked after aggregation.
+
 ## 6. Evaluation
 
 - Primary: **ancestor@k**, MRR, set size/coverage, unreachable rate.
