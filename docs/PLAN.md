@@ -71,10 +71,14 @@ Pipeline per dataset:
    blacklist (`space/marker_gene_blacklist.txt`), keep `logfc >= 0.5`,
    `nnz >= min(25, n_cells)`, `pct_group >= 0.1`, `pct_rest <= 0.5`, take the
    top `k` by `logfc`;
-7. write `panels.csv` (`cluster,gene,symbol,score,logfc,pct_group,pct_rest,rank`),
-   `labels.csv` (`cluster,label_id,label_name,n_majority,n_total,purity`),
-   `manifest.json`;
-8. upload to `HF_DATASET/panels/{dataset_id}`;
+7. map cells to coarse tissues through the ontology (CLO/UBERON ancestor
+   query); split the dataset per mapped tissue and write, under
+   `panels/{dataset_id}/{tissue_slug}/`, `panels.csv`
+   (`cluster,gene,symbol,score,logfc,pct_group,pct_rest,rank`), `labels.csv`
+   (`cluster,tissue_id,tissue_name,label_id,label_name,n_majority,n_total,purity`),
+   and `manifest.json`; write a root `manifest.json` listing the tissues;
+8. upload to `HF_DATASET/panels/{dataset_id}/...`, deleting stale root
+   `panels.csv`/`labels.csv`;
 9. delete the H5AD.
 
 Panel filtering and label standardization happen in the ETL. Training only

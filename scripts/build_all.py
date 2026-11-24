@@ -28,6 +28,8 @@ RESULT_KEYS = (
     "n_cells_used",
     "peak_rss_gb",
     "build_seconds",
+    "panel_rows",
+    "tissues",
 )
 
 

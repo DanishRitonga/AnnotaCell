@@ -9,12 +9,15 @@ pinned: false
 
 Downloads a CELLxGENE Discover dataset, extracts raw counts, runs one-vs-rest
 Wilcoxon on an existing cluster column, and emits `panels.csv`, `labels.csv`
-and `manifest.json`. Panel selection is ETL-side: drop the ribosome/mitochondrion
-blacklist (`marker_gene_blacklist.txt`), keep `logFC >= 0.5`,
-`nnz >= min(25, n_cells)`, `pct_group >= 0.1`, and `pct_rest <= 0.5`, then take
-the top `k` by `logFC`. Labels are standardized as
-`cluster,label_id,label_name,n_majority,n_total,purity`. Built for a 2 vCPU /
-16 GB Docker Space.
+and `manifest.json`. Dataset cells are mapped to coarse tissues through the
+ontology (CLO/UBERON ancestor query) and written per tissue under
+`panels/{dataset_id}/{tissue_slug}/`; a root `manifest.json` lists the tissues.
+Panel selection is ETL-side: drop the ribosome/mitochondrion blacklist
+(`marker_gene_blacklist.txt`), keep `logFC >= 0.5`, `nnz >= min(25, n_cells)`,
+`pct_group >= 0.1`, and `pct_rest <= 0.5`, then take the top `k` by `logFC`.
+Labels are standardized as
+`cluster,tissue_id,tissue_name,label_id,label_name,n_majority,n_total,purity`.
+Built for a 2 vCPU / 16 GB Docker Space.
 
 ## Endpoints
 

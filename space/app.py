@@ -33,6 +33,7 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
@@ -52,6 +53,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("annotacell-space")
 
 DATASETS_URL = "https://api.cellxgene.cziscience.com/curation/v1/datasets"
+FILTERS_URL = "https://api.cellxgene.cziscience.com/wmg/v2/filters"
 PROBE_URL = "https://datasets.cellxgene.cziscience.com/85f6cdae-10c2-4c97-8a95-cf03f87ecd2e.h5ad"
 PROBE_HOSTS = [
     "datasets.cellxgene.cziscience.com",
@@ -78,6 +80,55 @@ try:
     MARKER_BLACKLIST = {item for item in BLACKLIST_PATH.read_text().strip().split(",") if item}
 except OSError:
     MARKER_BLACKLIST = set()
+
+_WMG: dict[str, str] | None = None
+_WMG_TS = 0.0
+_ONTOLOGY = None
+
+
+def wmg_tissues() -> dict[str, str]:
+    global _WMG, _WMG_TS
+    if _WMG is None or time.time() - _WMG_TS > 6 * 3600:
+        response = requests.post(
+            FILTERS_URL,
+            json={"filter": {"organism_ontology_term_id": "NCBITaxon:9606"}},
+            timeout=120,
+        )
+        response.raise_for_status()
+        dims = response.json().get("filter_dims", {})
+        mapping: dict[str, str] = {}
+        for item in dims.get("tissue_terms", []):
+            for term_id, label in item.items():
+                mapping[term_id] = label
+        _WMG = mapping
+        _WMG_TS = time.time()
+    return _WMG
+
+
+def _ontology():
+    global _ONTOLOGY
+    if _ONTOLOGY is None:
+        from cellxgene_ontology_guide.ontology_parser import OntologyParser
+
+        _ONTOLOGY = OntologyParser()
+    return _ONTOLOGY
+
+
+@lru_cache(maxsize=None)
+def coarse_tissue(term: str | None) -> str | None:
+    if not term or term.lower() in {"unknown", "na"}:
+        return None
+    wmg = wmg_tissues()
+    if term in wmg:
+        return term
+    try:
+        ancestors = _ontology().get_term_ancestors(term)
+    except Exception:  # noqa: BLE001
+        return None
+    for ancestor in ancestors:
+        if ancestor in wmg:
+            return ancestor
+    return None
 
 RECOMMENDED = {
     "batch1": [
@@ -474,6 +525,11 @@ def run_build(
     min_purity: float = 0.0,
     min_genes: int = 200,
     upload: bool = True,
+    tissue_filter: str | None = None,
+    tissue_id: str | None = None,
+    tissue_name: str | None = None,
+    output_slug: str | None = None,
+    keep_h5ad: bool = False,
 ) -> dict:
     started = time.perf_counter()
     k = max(1, min(k, 50))
@@ -504,6 +560,10 @@ def run_build(
         else:
             mask &= column.astype(str).str.lower().isin(["true", "1", "primary", "yes"])
     mask &= obs[group].notna()
+    if tissue_filter:
+        if "tissue_ontology_term_id" not in obs.columns:
+            raise ValueError("dataset has no tissue_ontology_term_id")
+        mask &= obs["tissue_ontology_term_id"].map(coarse_tissue).eq(tissue_filter)
     adata = adata[mask.to_numpy()]
     if adata.raw is not None:
         src = adata.raw.to_adata()
@@ -519,6 +579,35 @@ def run_build(
         n_genes_total,
         load_seconds,
     )
+
+    if "tissue_ontology_term_id" in src.obs.columns:
+        tissue_series = src.obs["tissue_ontology_term_id"].map(coarse_tissue)
+    else:
+        tissue_series = pd.Series([None] * src.n_obs, index=src.obs.index)
+    n_tissues = int(tissue_series.dropna().nunique())
+    unmapped_cells = int(tissue_series.isna().sum())
+    if n_tissues >= 1 and tissue_filter is None:
+        del src
+        gc.collect()
+        log.info("multi-tissue %s: %d coarse tissues", dataset_id, n_tissues)
+        return _run_multi(
+            dataset_id,
+            info,
+            group_col,
+            k,
+            cap,
+            min_cells,
+            min_purity,
+            min_genes,
+            upload,
+            download_seconds,
+            load_seconds,
+            started,
+        )
+    if tissue_id is None and n_tissues == 1:
+        tissue_id = str(tissue_series.dropna().iloc[0])
+    if tissue_name is None and tissue_id:
+        tissue_name = wmg_tissues().get(tissue_id, tissue_id)
 
     if src.n_obs == 0:
         raise ValueError("no cells left after primary/group filtering")
@@ -600,8 +689,19 @@ def run_build(
 
     labels_out = labels[labels[group].astype(str).isin(panel["cluster"].unique())].copy()
     labels_out = labels_out.rename(columns={group: "cluster"})
+    labels_out["tissue_id"] = tissue_id
+    labels_out["tissue_name"] = tissue_name
     labels_out = labels_out[
-        ["cluster", "label_id", "label_name", "n_majority", "n_total", "purity"]
+        [
+            "cluster",
+            "tissue_id",
+            "tissue_name",
+            "label_id",
+            "label_name",
+            "n_majority",
+            "n_total",
+            "purity",
+        ]
     ]
 
     manifest = {
@@ -611,6 +711,11 @@ def run_build(
         "cell_count": info.get("cell_count"),
         "schema_version": info.get("schema_version"),
         "tissue": info.get("tissue"),
+        "tissue_id": tissue_id,
+        "tissue_name": tissue_name,
+        "n_tissues": n_tissues,
+        "unmapped_cells": unmapped_cells,
+        "n_cells_tissue": int(src.n_obs),
         "assay": info.get("assay"),
         "suspension_type": info.get("suspension_type"),
         "disease": info.get("disease"),
@@ -645,7 +750,10 @@ def run_build(
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
-    outdir = OUT_DIR / dataset_id
+    slug = output_slug or (
+        tissue_id.replace(":", "_").replace("/", "_") if tissue_id else ""
+    )
+    outdir = OUT_DIR / dataset_id / slug if slug else OUT_DIR / dataset_id
     outdir.mkdir(parents=True, exist_ok=True)
     panel.to_csv(outdir / "panels.csv", index=False)
     labels_out.to_csv(outdir / "labels.csv", index=False)
@@ -669,16 +777,20 @@ def run_build(
             folder_path=str(outdir),
             repo_id=repo,
             repo_type="dataset",
-            path_in_repo=f"panels/{dataset_id}",
-            commit_message=f"panels {dataset_id}",
+            path_in_repo=(f"panels/{dataset_id}/{slug}" if slug else f"panels/{dataset_id}"),
+            commit_message=f"panels {dataset_id} {slug}",
         )
         uploaded = True
-        hf_path = f"{repo}/panels/{dataset_id}"
+        hf_path = f"{repo}/" + (
+            f"panels/{dataset_id}/{slug}" if slug else f"panels/{dataset_id}"
+        )
         log.info("uploaded %s to %s", dataset_id, hf_path)
     else:
         log.warning("not uploaded %s: HF_TOKEN/HF_DATASET missing", dataset_id)
 
-    dest.unlink(missing_ok=True)
+    n_cells_tissue = int(src.n_obs)
+    if not keep_h5ad:
+        dest.unlink(missing_ok=True)
     del src
     gc.collect()
 
@@ -691,6 +803,24 @@ def run_build(
         "n_cells_used": manifest["n_cells_used"],
         "n_genes_used": manifest["n_genes_used"],
         "n_clusters": manifest["n_clusters"],
+        "panel_rows": len(panel),
+        "tissue_id": tissue_id,
+        "tissue_name": tissue_name,
+        "n_tissues": n_tissues,
+        "unmapped_cells": unmapped_cells,
+        "tissues": [
+            {
+                "tissue_id": tissue_id,
+                "tissue_name": tissue_name,
+                "slug": slug,
+                "n_cells": n_cells_tissue,
+                "n_clusters": manifest["n_clusters"],
+                "panel_rows": len(panel),
+                "uploaded": uploaded,
+                "hf_path": hf_path,
+                "local_dir": str(outdir),
+            }
+        ],
         "k": k,
         "cap": cap,
         "download_seconds": download_seconds,
@@ -700,6 +830,168 @@ def run_build(
         "uploaded": uploaded,
         "hf_path": hf_path,
         "local_dir": str(outdir),
+    }
+
+
+def _slug(tissue_id: str) -> str:
+    return str(tissue_id).replace(":", "_").replace("/", "_")
+
+
+def _run_multi(
+    dataset_id,
+    info,
+    group_col,
+    k,
+    cap,
+    min_cells,
+    min_purity,
+    min_genes,
+    upload,
+    download_seconds,
+    load_seconds,
+    started,
+) -> dict:
+    H5AD_DIR.mkdir(parents=True, exist_ok=True)
+    dest = H5AD_DIR / f"{dataset_id}.h5ad"
+    download(info["url"], dest, info.get("size") or 0)
+    obs = ad.read_h5ad(dest, backed="r").obs
+    series = obs["tissue_ontology_term_id"].map(coarse_tissue)
+    counts = series.dropna().value_counts()
+    unmapped = int(series.isna().sum())
+    del obs
+    gc.collect()
+    wmg = wmg_tissues()
+    results, skipped = [], []
+    for tid, n in counts.items():
+        tid = str(tid)
+        if n < min_cells:
+            skipped.append({"tissue_id": tid, "n_cells": int(n)})
+            continue
+        results.append(
+            run_build(
+                dataset_id,
+                group_col=group_col,
+                k=k,
+                cap=cap,
+                min_cells=min_cells,
+                min_purity=min_purity,
+                min_genes=min_genes,
+                upload=upload,
+                tissue_filter=tid,
+                tissue_id=tid,
+                tissue_name=wmg.get(tid, tid),
+                output_slug=_slug(tid),
+                keep_h5ad=True,
+            )
+        )
+    if not results:
+        raise ValueError("no tissue passed min_cells/min_purity")
+    root = OUT_DIR / dataset_id
+    root.mkdir(parents=True, exist_ok=True)
+    tissues = [
+        {**r["tissues"][0], "path": f"panels/{dataset_id}/{r['tissues'][0]['slug']}"}
+        for r in results
+    ]
+    manifest = {
+        "dataset_id": dataset_id,
+        "title": info.get("title"),
+        "asset_url": info["url"],
+        "cell_count": info.get("cell_count"),
+        "schema_version": info.get("schema_version"),
+        "tissue": info.get("tissue"),
+        "tissue_ids": list(counts.index),
+        "assay": info.get("assay"),
+        "suspension_type": info.get("suspension_type"),
+        "disease": info.get("disease"),
+        "group_col": group_col,
+        "label_col": results[0]["label_col"],
+        "label_name_col": results[0]["label_name_col"],
+        "panel_selection": (
+            "blacklist + logfc>=0.5 + nnz>=min(25,n_cells) + "
+            "pct_group>=0.1 + pct_rest<=0.5, top k by logfc"
+        ),
+        "blacklist_genes": len(MARKER_BLACKLIST),
+        "k": k,
+        "cap": cap,
+        "min_cells": min_cells,
+        "min_purity": min_purity,
+        "min_genes": min_genes,
+        "n_cells_total": int(info.get("cell_count") or counts.sum() + unmapped),
+        "n_cells_used": sum(r["n_cells_used"] for r in results),
+        "n_clusters": sum(r["n_clusters"] for r in results),
+        "panel_rows": sum(r["panel_rows"] for r in results),
+        "n_tissues": len(results),
+        "unmapped_cells": unmapped,
+        "skipped_tissues": skipped,
+        "tissues": tissues,
+        "download_seconds": download_seconds,
+        "load_seconds": load_seconds,
+        "build_seconds": round(time.perf_counter() - started, 2),
+        "peak_rss_gb": peak_rss_gb(),
+        "versions": {
+            "scanpy": _pkg_version("scanpy"),
+            "anndata": _pkg_version("anndata"),
+            "pandas": _pkg_version("pandas"),
+            "numpy": _pkg_version("numpy"),
+        },
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    uploaded = all(r["uploaded"] for r in results)
+    hf_path = None
+    token, repo = os.getenv("HF_TOKEN"), os.getenv("HF_DATASET")
+    if upload and token and repo:
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=token)
+        api.create_repo(
+            repo_id=repo,
+            repo_type="dataset",
+            exist_ok=True,
+            private=os.getenv("HF_DATASET_PRIVATE", "1") == "1",
+        )
+        api.upload_file(
+            path_or_fileobj=str(root / "manifest.json"),
+            path_in_repo=f"panels/{dataset_id}/manifest.json",
+            repo_id=repo,
+            repo_type="dataset",
+            commit_message=f"manifest {dataset_id}",
+        )
+        for name in ("panels.csv", "labels.csv"):
+            try:
+                api.delete_file(
+                    path_in_repo=f"panels/{dataset_id}/{name}",
+                    repo_id=repo,
+                    repo_type="dataset",
+                    commit_message=f"remove stale {name}",
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        hf_path = f"{repo}/panels/{dataset_id}"
+    dest.unlink(missing_ok=True)
+    gc.collect()
+    return {
+        "dataset_id": dataset_id,
+        "group_col": group_col,
+        "label_col": results[0]["label_col"],
+        "label_name_col": results[0]["label_name_col"],
+        "n_cells_total": manifest["n_cells_total"],
+        "n_cells_used": manifest["n_cells_used"],
+        "n_clusters": manifest["n_clusters"],
+        "panel_rows": manifest["panel_rows"],
+        "n_tissues": manifest["n_tissues"],
+        "unmapped_cells": unmapped,
+        "skipped_tissues": skipped,
+        "tissues": tissues,
+        "k": k,
+        "cap": cap,
+        "download_seconds": download_seconds,
+        "load_seconds": load_seconds,
+        "build_seconds": manifest["build_seconds"],
+        "peak_rss_gb": manifest["peak_rss_gb"],
+        "uploaded": uploaded,
+        "hf_path": hf_path,
+        "local_dir": str(root),
     }
 
 
