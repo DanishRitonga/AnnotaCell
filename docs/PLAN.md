@@ -197,7 +197,8 @@ Rows without a pair have no feature vector: the trainer joins
 `(tissue_id, label_id)` to `expression`, drops them, and records the dropped
 fraction per dataset. Adding more ingested datasets cannot close these gaps —
 the reference matrix is fixed by the WMG snapshot; new datasets only add
-training rows where the pair already exists. Test their effect as M2b.
+training rows where the pair already exists. M2b therefore asks one question
+only: does the model rank better with more examples per tissue?
 
 ## 8. Repository
 
@@ -228,7 +229,7 @@ training rows where the pair already exists. Test their effect as M2b.
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation | ancestor@k, MRR, set coverage; `pc_wilson` baseline reported |
-| M2b | dataset ablation | add neural and multi-tissue datasets; report trainable rows and ancestor@k delta; reference coverage per panel unchanged |
+| M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
 | M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 
