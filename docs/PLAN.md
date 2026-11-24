@@ -184,14 +184,20 @@ Next:
    all tissues; 51% of genes differ. Share one function and retrain.
 5. **Snapshot predicates**: `tissue_leaves`, `_universe`, and trainer reads are
    snapshot-blind; add filters and delete stale rows.
-6. **Reference sparsity**: 475/578 (82%) emitted `(tissue_id, label_id)` pairs
-   exist in `/query`; 78 of the 82 missing labels exist under other tissues and
-   4 are absent from WMG entirely. 15/22 tissue panels are fully covered, but
-   the metatissue splits are not (`nervous system` 1/59, `hindlimb` 11/30,
-   `sensory system` 7/18, `omentum` 8/15). Join labels to `expression` before
-   training and drop unscoreable rows; they have no feature vector.
-7. **Tests** for 1–6 (small synthetic SQLite fixtures), then the CSV/benchmark
+6. **Tests** for 1–5 (small synthetic SQLite fixtures), then the CSV/benchmark
    harness.
+
+**Accepted limitation (not fixed here): reference sparsity.** 475/578 (82%)
+emitted `(tissue_id, label_id)` pairs exist in `/query`; 78 of the 82 missing
+labels exist under other tissues and 4 are absent from WMG entirely. 15/22
+tissue panels are fully covered; the gaps are neural/metatissue
+(`nervous system` 1/59, `sensory system` 7/18, `vasculature` 11/18 = 76 of the
+103 rows, plus `hindlimb` 11/30, `omentum` 8/15, `skin of body` 19/20).
+Rows without a pair have no feature vector: the trainer joins
+`(tissue_id, label_id)` to `expression`, drops them, and records the dropped
+fraction per dataset. Adding more ingested datasets cannot close these gaps —
+the reference matrix is fixed by the WMG snapshot; new datasets only add
+training rows where the pair already exists. Test their effect as M2b.
 
 ## 8. Repository
 
@@ -222,6 +228,7 @@ Next:
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation | ancestor@k, MRR, set coverage; `pc_wilson` baseline reported |
+| M2b | dataset ablation | add neural and multi-tissue datasets; report trainable rows and ancestor@k delta; reference coverage per panel unchanged |
 | M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 
@@ -239,6 +246,10 @@ Next:
   (34 marker rows have no expression row, 22 in plasma cell).
 - Curation labels are not independent truth; external datasets are still needed
   for an accuracy claim.
+- Label coverage is 82% overall and near-zero for the neural metatissue panels;
+  the shortfall is in the WMG `(tissue, cell)` matrix, not the cache or the
+  panels. Train on the resolvable rows and report the dropped fraction rather
+  than padding features with defaults.
 
 ## 11. Definition of done for the next phase
 
