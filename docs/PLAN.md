@@ -207,9 +207,22 @@ Per-tissue shrinkage of the logit toward the global weights (λ = 10) is
 identical (0.534 / 0.590, p = 0.88 / 1.00): there is not enough data per tissue
 for separate slopes. Do not add gradient-boosted rankers (two features, 921
 rows), per-level classifiers (1–26 rows per tissue-level), or deeper models. The
-untested model class that still matches the label structure is a hierarchical
-(parent-conditional) softmax; a set-shape/cosine scorer is the cheap untested
-alternative.
+one untested class matched the label structure, so it was tried:
+
+**Hierarchical (parent-conditional) softmax (2026-11-25).** Shared weights on
+node-mean features, product of sibling softmaxes along each leaf's path, trie
+built from the tissue's canonical paths, multi-positive targets. Two bugs were
+found and fixed before judging it (the trie's root level was never linked, and
+the raw product over unequal path depths rewarded shallow leaves); scoring also
+subtracts the tree's implicit uniform-leaf prior at each node. Corrected result:
+ancestor@1 0.505 / exact@1 0.521 vs flat 0.536 / 0.590 (paired p = 0.014 and
+< 0.001). Diagnosis: coarse node features average away the leaf-level evidence,
+so each level adds diluted noise; with log-sum-exp node scores the hierarchy is
+algebraically the flat model, and per-node parameters are unsupported by 599
+training rows. The class adds nothing here; do not revisit without far more
+rows per tissue.
+
+A set-shape/cosine scorer remains the cheap untested alternative.
 
 **Aggregation check (why the relative view is plausible).** Magnitude is not
 specificity: across 6,716 (row, gene) instances, ρ(max `pc`,
