@@ -86,6 +86,7 @@ def global_gmax(con: sqlite3.Connection) -> dict[str, float]:
 
 def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connection, gmax):
     """One row per (cluster, leaf candidate) with features, gate, and target."""
+    known = {gene for (gene,) in con.execute("SELECT DISTINCT gene_id FROM expression")}
     from cellxgene_ontology_guide.ontology_parser import OntologyParser
 
     onto = OntologyParser()
@@ -101,7 +102,9 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
             positives = candidates & set(onto.get_term_descendants(row.truth))
             kind = "internal" if positives else "unreachable"
 
-        genes = list(row.genes)
+        genes = [gene for gene in row.genes if gene in known]
+        if not genes:
+            continue
         k = len(genes)
         gate = minimum_present(k)
         query = (
@@ -121,36 +124,6 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
             if valid:
                 log_pc[cell] = float(np.mean([math.log(pc) for pc in valid]))
 
-        # Row-relative specificity: per gene, where does the candidate sit among
-        # the tissue's candidates? Same rows as score_rows, no fitted weights.
-        pc_by_cell = {
-            cell: {gene: pc for gene, _c, _me, n, pc in items if pc and pc > 0 and n and n > 0}
-            for cell, items in by_cell.items()
-        }
-        per_gene: dict[str, list[tuple[str, float]]] = defaultdict(list)
-        for cell, values in pc_by_cell.items():
-            for gene, pc in values.items():
-                per_gene[gene].append((cell, pc))
-        gene_max = {gene: max(pc for _c, pc in vals) for gene, vals in per_gene.items()}
-        gene_rank = {}
-        for gene, vals in per_gene.items():
-            ordered = sorted(vals, key=lambda item: item[1])
-            n = len(ordered)
-            position = {cell: (rank / (n - 1) if n > 1 else 1.0) for rank, (cell, _pc) in enumerate(ordered)}
-            gene_rank[gene] = position
-        specificity = {}
-        for cell, values in pc_by_cell.items():
-            if not values:
-                continue
-            rel = [pc / gene_max[gene] for gene, pc in values.items()]
-            win = [1.0 if pc == gene_max[gene] else 0.0 for gene, pc in values.items()]
-            rank = [gene_rank[gene][cell] for gene in values]
-            specificity[cell] = (
-                float(np.mean(rel)),
-                float(np.mean(win)),
-                float(np.mean(rank)),
-            )
-
         for cell in candidates:
             feature = features.get(cell) or CellFeature(cell, *ZERO)
             pairs.append(
@@ -167,9 +140,8 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
                     "me_norm": feature.me_norm,
                     "vote_frac": feature.vote_frac,
                     "log_pc": log_pc.get(cell, 0.0),
-                    "pc_rel": specificity.get(cell, (0.0, 0.0, 0.0))[0],
-                    "pc_win": specificity.get(cell, (0.0, 0.0, 0.0))[1],
-                    "pc_rank": specificity.get(cell, (0.0, 0.0, 0.0))[2],
+                    "pc_rel": feature.pc_rel,
+                    "pc_rank": feature.pc_rank,
                     "n_present": feature.n_present,
                     "y": int(cell in positives),
                 }

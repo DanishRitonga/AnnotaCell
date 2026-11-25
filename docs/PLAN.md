@@ -141,91 +141,74 @@ and serve training diversity plus `/markers` coverage.
 
 ## 5. Model
 
-Current: GaussianNB on `pc_wilson`, `me_norm`, `vote_frac`. Measured on the
-reconstructed 514/223 group split: model 0.807 top-1, `pc_wilson` alone 0.789,
-logistic 0.798, MLP 0.789, HistGBM 0.762; paired 6 vs 2, p = 0.29. Do not add
-capacity on this feature set.
+Shipped: a linear ranker over one per-candidate feature, `pc_wilson`, with a
+split-conformal set. `prediction/model.json` is `kind: linear`,
+`features: ["pc_wilson"]`, `weights: [1.0]`, plus the conformal quantile
+(global 0.2408, empirical coverage 0.904; per-tissue q for the 7 tissues with
+>= 20 rows). Serving is strict-cache: it does not fetch or write expression, so
+features come from the pinned snapshot. `train.m3_ranker --features
+pc_rel,pc_rank` reproduces the richer ranker.
 
-**Measured training surface (2026-11-24 panels):** 475 rows resolve against
-`/query` over 18 tissues, giving 15,105 (row, candidate) pairs; median 28
-eligible candidates per row; the truth passes the `n_present` gate in 416/475
-rows (87.6%). Excluding panels below 50% label coverage leaves 437 rows, 13
-tissues, 14,830 pairs, 391 top-1-reachable (89.5%); 46 rows have ≤1 eligible
-candidate and are excluded from ranking metrics. At ~15k pairs the M2 model
-stays GaussianNB — it also yields the log-odds margin the confidence contract
-needs — and the linear conditional logit is M3. No capacity or new feature
-family before the `gmax` skew is fixed: `pc_wilson` alone is within 0.018 of
-the three-feature model, so the current family is saturated.
+History: the marker-based GaussianNB (0.807 on a reconstructed split) did not
+survive the move to real panels, and the three-feature NB lost to `pc_wilson`
+alone. All numbers below are leave-one-dataset-out on the 2026-11-24 panels
+against snapshot 1762972271 (26.9M expression rows, 6,331 genes, 6,712
+tissue-cell pairs).
+
+**Training surface.** 577 rows -> 102 unreachable -> 3 with no eligible
+candidate, 4 with one, 21 without an eligible positive -> 447 scored; 37,407
+pairs, 1,113 positives, 19,567 eligible; median 28 eligible candidates per row.
+
+**M2 (ancestor@1 / @3 / @5 / exact@1).** NB
+`{pc_wilson, me_norm, vote_frac}` 0.584 / 0.781 / 0.859 / 0.617; `pc_wilson`
+alone 0.586 / 0.810 / 0.870 / 0.626; `log(pc)` arm 0.562 / 0.781 / 0.841 /
+0.581. NB ablation (ancestor@1 / exact@1): `pc` 0.586/0.626, `pc+me`
+0.588/0.635, `pc+vote` 0.579/0.604, all three 0.584/0.617, `me+vote`
+0.523/0.527. Nothing from M2 ships.
+
+**M3 (relative features).** `pc_rel` = mean over present genes of `pc / max pc`
+among the tissue's candidates; `pc_rank` = mean percentile of the candidate's
+`pc` per gene. Single feature: `pc_rel` 0.595 / 0.792 / 0.864 / 0.631;
+`pc_rank` 0.595 / 0.794 / 0.861 / 0.653; `pc_wilson` 0.586 / 0.810 / 0.870 /
+0.626. Fixed conditional logit `{pc_rel, pc_rank}`: 0.609 / 0.792 / 0.859 /
+0.653, weights +3.83±0.14 and +3.94±0.39. Paired ancestor@1 +27/−17, McNemar
+p = 0.174, bootstrap CI [−0.007, +0.051]; `pc_rank` alone vs `pc_wilson` p =
+0.70 (ancestor@1) / 0.35 (exact@1). Nested selection (arm chosen inside each
+outer fold) picked `{pc_rel, pc_rank}` in 10/12 folds, `{pc_wilson, pc_rank}`
+and `{pc_rank}` once each, and scored 0.584 / 0.794 / 0.640 — **the gain
+disappears under nested selection, so the relative features are directionally
+right but not demonstrably better.** Hence the shipped artifact is the single
+feature.
+
+**Aggregation check (why the relative view is plausible).** Magnitude is not
+specificity: across 6,716 (row, gene) instances, ρ(max `pc`,
+`(max−median)/max`) = −0.01, ρ(global max `me`, specificity) = −0.07, and both
+are slightly negative for the truth being the top expresser (ρ = −0.13 for max
+`pc`). Restricting absolute scoring to the panel's more specific half leaves
+top-1 unchanged (0.474 → 0.474); the background half is worse (0.425). Panels
+built from highly expressed genes are harder (baseline top-1 0.54 / 0.49 / 0.49
+/ 0.38 across `me` quartiles, ρ = −0.12, p = 0.009), and the best row-level
+predictor of absolute-scoring success is the share of genes on which the truth
+is the top expresser (ρ = 0.66; the truth is top on only 38.4% of genes).
+
+**Calibration.** Split conformal on the out-of-fold gap between the best wrong
+candidate and the best positive: include leaves within `q` of the top score and
+report their lowest common ancestor. Global `q` at 90% coverage gives 0.904
+empirical coverage on 447 rows; per-tissue `q` exists for the 7 tissues with
+>= 20 rows and falls back to the global quantile elsewhere. Serving reproduces
+the training scores exactly (12/12 sampled rows: top-1, eligible count, and set
+contents identical to the table; truth in the set 12/12 in that sample). The
+shipped model is refit on all rows, so the guarantee is cross-conformal, not
+exact.
 
 Next:
 
-1. **Formulation**: rank, don't classify. Conditional logit / pairwise linear
-   ranker over the tissue's candidates, per-group normalization.
-2. **Features**: identity-aware marker overlap weighted by `specificity` and
-   `marker_score`, best rank, counts in top 10/25/50; tissue-relative ranks of
-   `pc`/`me`; panel quality (K, fraction present in tissue, score entropy);
-   ontology context (depth, sibling max). Drop or decorrelate `vote_frac`
-   (correlation 0.916 with `pc_wilson`).
-3. **Calibration**: per-tissue conformal sets at 90% coverage; abstention from a
-   precision–coverage curve, not a hand-set `margin < 1.5`.
-4. **Complexity**: linear first; shallow GBM only after the benchmark shows a
-   significant gap. No GMM/MLP/GNN.
-
-**Feature study (2026-11-24 panels, single-feature ranking over eligible
-candidates; ancestor@1 / exact@1 on leaf rows).** `log(pc)` 0.622/0.673,
-`pc_wilson` 0.597/0.643 (z = 1.0: 0.610), `sqrt(pc)` 0.605/0.638, raw `pc`
-0.589/0.618, `vote_frac` 0.456/0.477, `me_norm` 0.388–0.390/config,
-`n_sum`/`tpc_mean` 0.358 (collinear, ρ = 0.73). Mean beats max (0.597 vs
-0.368). Paired tests, exact@1 / ancestor@1: raw vs Wilson p = 0.27 / 0.69;
-raw vs `log(pc)` p = 0.013 / 0.035; Wilson vs `log(pc)` p = 0.31 / 0.17 —
-uncorrected, so suggestive, not settled. Feature
-ρ: pc family 0.92–1.00, `vote_frac` 0.75, `me_norm_global` vs `_tissue` 0.82.
-Consequences: the Wilson transform is defensive, not a ranking lever on this
-data; M2 ablates `{pc_wilson, me_norm, vote_frac}` against
-`{log(pc), me_norm, vote_frac}` on identical rows; add no cell-count features;
-the `gmax` fix is a correctness fix with no expected metric gain.
-
-**M2 result (2026-11-25, leave-one-dataset-out).** Row accounting: 578 rows ->
-102 unreachable -> 58 with no eligible candidate, 4 with one, 19 without an
-eligible positive -> 395 scored; 37,462 pairs, 1,114 positives, 15,358 eligible
-(the metric fix excludes single-candidate rows). NB on
-`{pc_wilson, me_norm, vote_frac}`: ancestor@1 0.585, @3 0.797, @5 0.868, MRR
-0.708, exact@1 0.629. `pc_wilson` alone: 0.592, 0.818, 0.876, 0.717, 0.640.
-`log(pc)` arm: 0.575, 0.792, 0.856, 0.703, 0.589. Feature ablation
-(ancestor@1 / exact@1): `pc` 0.592/0.640, `pc+me` 0.587/0.635, `pc+vote`
-0.585/0.619, all three 0.585/0.629, `me+vote` 0.527/0.528. Per dataset the
-model wins only on brain (+0.079) and bone marrow (+0.027) and loses on heart
-(−0.047) and skin (−0.077). **Conclusion: the two extra features double-count
-correlated evidence and add noise; nothing from M2 ships.**
-
-**M3 result (2026-11-25, same folds and rows).** Linear conditional logit on
-`{pc_rel, pc_rank}`: ancestor@1 0.625, @3 0.803, @5 0.871, MRR 0.734, exact@1
-0.665. Baseline `pc_wilson`: 0.592 / 0.818 / 0.876 / 0.717 / 0.640. Nested
-selection (arm chosen inside each outer fold) picked `{pc_rel, pc_rank}` in all
-12 folds and scored identically, so the gain is not arm-selection bias. Paired
-ancestor@1: +23/−10, McNemar p = 0.035, bootstrap 95% CI [+0.005, +0.063].
-`pc_rel` = mean over present genes of `pc / max pc` among the tissue's
-candidates; `pc_rank` = mean percentile of the candidate's `pc` per gene. Both
-are row-relative transforms of the same `/query` rows, no fitted weights.
-Single-feature: `pc_rel` 0.610/0.650, `pc_rank` 0.600/0.665, `pc_wilson`
-0.592/0.640, `pc_win` 0.516/0.538. Learned weights per fold: `pc_rel`
-+4.08±0.13, `pc_rank` +3.60±0.36 (no intercept; a per-row constant cannot
-change the order). The gain is at the top: @3/@5 do not improve. Not shippable yet — `prediction/features.py` and `predict` do not
-compute the specificity transforms, and the artifact is NB-shaped.
-
-**Why the specificity transforms win (checked 2026-11-25).** Not because
-high-reading genes are non-specific: across 6,716 `(row, gene)` instances,
-ρ(max `pc`, `(max−median)/max`) = −0.01, ρ(global max `me`, specificity) =
-−0.07, and both are slightly *negative* for the truth being the top expresser
-(ρ = −0.13 for max `pc`). Restricting the ranking to the panel's more specific
-half leaves top-1 unchanged (0.474 → 0.474); the background half is worse
-(0.425). The mechanism is weight equalisation: absolute `pc` weights each gene
-by its expression magnitude, which carries no specificity, so genes that read
-high everywhere consume the average. Panels built from highly expressed genes
-are harder (baseline top-1 0.54 / 0.49 / 0.49 / 0.38 across `me` quartiles,
-ρ = −0.12, p = 0.009), and the best row-level predictor of absolute-scoring
-success is the share of genes on which the truth is the top expresser
-(ρ = 0.66). The truth is the top expresser on only 38.4% of genes.
+1. **Calibration data**: per-tissue sets need >= 20 rows per tissue; 11 of 18
+   tissues fall back to the global quantile. Grow rows per tissue first.
+2. **Features**: the `pc` family is exhausted (magnitude, Wilson, log, rank,
+   ratio all within noise). The next signal must be a different one
+   (gene-specificity weighting, contamination handling), deferred to M5.
+3. **Model**: linear only; no capacity without a significant gap.
 
 **Gene co-occurrence — deferred to M5, not part of M2.** The snapshot supports a gene-gene similarity directly
 (6,286 genes × 6,712 `(tissue, cell)` units; binarize `pc ≥ 0.1` into bitmasks,
@@ -278,8 +261,9 @@ accuracy at each depth plus exact@1 on leaves and ancestor@1 over the closure.
   counts as reached when any descendant leaf ranks; `exact@1` only on leaf
   truths; identical row sets for every scorer.
 - Report **reachable rows** separately: a row whose truth fails the `n_present`
-  gate cannot be ranked top-1 (59/475 today). Report per-tissue tables; 5 of the
-  22 panels are below 50% label coverage and 46 rows have ≤1 eligible candidate.
+  gate cannot be ranked top-1. Today 7 of 577 rows have <= 1 eligible candidate
+  and 21 more have no eligible positive; 11 of 18 tissues have fewer than 20
+  scored rows, so per-tissue numbers are noisy.
 - The real-cluster number is the headline; 0.80 is a plumbing test (it came from
   a marker-based split and does not transfer to these panels).
 
@@ -291,9 +275,9 @@ accuracy at each depth plus exact@1 on leaves and ancestor@1 over the closure.
 2. **Gate denominator**: `min_present` counts genes expressed anywhere, not in
    the tissue; a tissue-mismatched panel makes the gate unreachable. Use the
    tissue's present genes; align `n_present_ratio`.
-3. **Offline prediction**: `predict` hits the network for any resolved gene
-   without cached rows. Add `allow_network=False`/strict-cache mode, per-gene
-   failure isolation, and report unavailable genes.
+3. **Offline prediction** (done 2026-11-25): `predict` is strict-cache by
+   default, reports uncached genes in `uncached_genes`, and only fetches when
+   `allow_network=True` is passed explicitly.
 4. **`gmax` train/serve skew**: training uses 15 marker tissues, serving uses
    all tissues; 51% of genes differ. Share one function and retrain.
 5. **Snapshot predicates**: `tissue_leaves`, `_universe`, and trainer reads are
@@ -325,8 +309,15 @@ only: does the model rank better with more examples per tissue?
 
 - `pyproject.toml`: Python ≥3.13, one lock, `[dependency-groups].train` for
   scanpy + cellxgene-census.
-- `train/`: panel/benchmark scripts (to be written) run with
-  `uv run --group train python -m train.<script>`.
+- `train/`: `m2_baseline.py` (panel -> feature table -> LODO NB/baseline) and
+  `m3_ranker.py` (conditional logit + conformal calibration + artifact writer);
+  both run with `uv run python -m train.<script>` (runtime deps only).
+  `train/.cache/` is gitignored. `prediction/train.py` (marker-based NB) was
+  removed with the M2/M3 cutover.
+- `prediction/model.json`: artifact `version 2, kind: linear` — features,
+  weights, snapshot, cache provenance, LODO evaluation, conformal `q`.
+  `prediction/features.py::score_rows` computes every feature for both training
+  and serving, so the two cannot diverge.
 - `space/`: the Docker Space service. One sync path:
   - **local**: `scripts/install_hooks.sh` installs a post-commit hook; every
     commit on `main` that touches `space/` uploads it to the Space via
@@ -349,9 +340,9 @@ only: does the model rank better with more examples per tissue?
 |---|---|---|
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
-| M2 | baseline evaluation (done 2026-11-25) | 398 scored rows, 12 LODO folds: NB(3 features) 0.588 anc@1 / 0.633 exact@1 vs `pc_wilson` 0.595 / 0.643 — the model does not beat the baseline, so nothing ships from M2 |
+| M2 | baseline evaluation (done 2026-11-25) | 447 scored rows, 12 LODO folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
 | M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
-| M3 | ranker + calibration (ranker done 2026-11-25) | conditional logit `{pc_rel, pc_rank}`: 0.625 anc@1 / 0.665 exact@1 (+0.033/+0.025 over `pc_wilson`, p = 0.035), stable under nested selection; serve-time features and conformal sets still to do |
+| M3 | ranker + artifact + calibration (done 2026-11-25) | relative features + logit evaluated (0.609 anc@1 / 0.653 exact@1, p = 0.174; nested selection 0.584) — not better, so the artifact ships the calibrated `pc_wilson`; serve-time features, weight artifact, and conformal sets implemented and parity-tested |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 

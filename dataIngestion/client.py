@@ -252,6 +252,21 @@ class CellxGeneClient:
                 return self._get_meta(own, "snapshot_id")
         return self._get_meta(conn, "snapshot_id")
 
+    def cached_genes(self, gene_ids):
+        """Subset of ``gene_ids`` with expression rows at the cached snapshot."""
+        ids = list(dict.fromkeys(gene_ids))
+        if not ids:
+            return set()
+        with closing(self._connect()) as conn:
+            snapshot = self._get_meta(conn, "snapshot_id")
+            placeholders = ",".join("?" * len(ids))
+            sql = f"SELECT DISTINCT gene_id FROM expression WHERE gene_id IN ({placeholders})"
+            params = list(ids)
+            if snapshot is not None:
+                sql += " AND snapshot_id = ?"
+                params.append(snapshot)
+            return {row[0] for row in conn.execute(sql, params)}
+
     def id_for(self, table, name):
         with closing(self._connect()) as conn:
             row = conn.execute(

@@ -47,6 +47,8 @@ class Prediction(BaseModel):
     pc_wilson: float
     me_norm: float
     vote_frac: float
+    pc_rel: float = 0.0
+    pc_rank: float = 0.0
     n_present: int
     eligible: bool
     rank: int
@@ -56,11 +58,11 @@ class Prediction(BaseModel):
 class Confidence(BaseModel):
     """Label-free signals for how trustworthy the top answer is.
 
-    ``margin`` is the top1-top2 log-odds gap; a small margin means the runner-up
-    (a different lineage, since the winner is a leaf) scores almost as well,
-    which is the signature of a mixed cluster. ``n_present_ratio`` is how much
-    of the input the winner actually expressed; ``vote_frac`` the winner's share
-    of confidently-expressed genes.
+    ``margin`` is the raw top1-top2 gap on the linear model score (not a
+    probability: the scale is the artifact's weights); the calibrated set is the
+    interpretable signal. ``n_present_ratio`` is how much of the input the
+    winner actually expressed; ``vote_frac`` the winner's share of
+    confidently-expressed genes.
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -115,6 +117,7 @@ class PredictionResult(BaseModel):
     input_symbols: list[str] = Field(default_factory=list)
     input_genes: list[str] = Field(default_factory=list)
     missing_genes: list[str] = Field(default_factory=list)
+    uncached_genes: list[str] = Field(default_factory=list)
     snapshot_id: str | None = None
     min_present: int = 0
     n_candidates: int = 0
@@ -124,3 +127,7 @@ class PredictionResult(BaseModel):
     alternatives: list[AlternativeLineage] = Field(default_factory=list)
     confidence: Confidence | None = None
     predictions: list[Prediction] = Field(default_factory=list)
+    set_cell_ids: list[str] = Field(default_factory=list)
+    set_node_id: str | None = None
+    set_node_name: str | None = None
+    set_coverage: float | None = None

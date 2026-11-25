@@ -1,92 +1,102 @@
 {
-  "version": 1,
-  "snapshot_id": "1762972271",
+  "version": 2,
+  "kind": "linear",
   "features": [
-    "pc_wilson",
-    "me_norm",
-    "vote_frac"
+    "pc_wilson"
   ],
-  "z": 1.959963984540054,
+  "weights": [
+    1.0
+  ],
   "min_present_frac": 0.6,
-  "markers_per_group": 5,
-  "classes": [
-    0,
-    1
-  ],
-  "theta": [
-    [
-      0.11058271944107378,
-      0.4364434421628704,
-      0.07558063052848212
-    ],
-    [
-      0.7004955730260071,
-      0.714811528972248,
-      0.8071789883268343
-    ]
-  ],
-  "var": [
-    [
-      0.02430205591795809,
-      0.037553468075194385,
-      0.033516050892609596
-    ],
-    [
-      0.024931276644610454,
-      0.008574967508193466,
-      0.03517425118382651
-    ]
-  ],
-  "prior": [
-    0.9903784957508143,
-    0.009621504249185729
-  ],
+  "snapshot_id": "1762972271",
   "trained_on": {
-    "groups": 514,
-    "rows": 267110,
-    "positives": 2570,
-    "tissues": 15
+    "rows": 577,
+    "groups": 447,
+    "pairs": 37407,
+    "positives": 1113,
+    "tissues": 18,
+    "datasets": 12
+  },
+  "cache": {
+    "genes": 6331,
+    "expression_rows": 26913571,
+    "pairs": 6712
+  },
+  "calibration": {
+    "coverage": 0.9,
+    "method": "split-conformal on the out-of-fold score margin",
+    "global_q": 0.24081852621621902,
+    "global_rows": 447,
+    "global_empirical_coverage": 0.9038031319910514,
+    "min_rows_per_tissue": 20,
+    "per_tissue": {
+      "UBERON:0000310": {
+        "q": 0.659580456130638,
+        "rows": 22
+      },
+      "UBERON:0000344": {
+        "q": 0.49127098502381056,
+        "rows": 27
+      },
+      "UBERON:0000948": {
+        "q": 0.21283967760596795,
+        "rows": 68
+      },
+      "UBERON:0000955": {
+        "q": 0.3825903539870967,
+        "rows": 45
+      },
+      "UBERON:0002048": {
+        "q": 0.2522818953665424,
+        "rows": 82
+      },
+      "UBERON:0002367": {
+        "q": 0.22931403257151273,
+        "rows": 54
+      },
+      "UBERON:0002371": {
+        "q": 0.14270433503878832,
+        "rows": 38
+      }
+    }
   },
   "evaluation": {
-    "clean": {
-      "groups": 221,
-      "top1": 0.8009049773755657,
-      "r5": 1.0,
-      "r10": 1.0,
-      "mrr": 0.8858974358974359,
-      "medrank": 1
-    },
-    "swap1_ambient": {
-      "groups": 221,
-      "top1": 0.7692307692307693,
-      "r5": 1.0,
-      "r10": 1.0,
-      "mrr": 0.8622926093514328,
-      "medrank": 1
-    },
-    "swap2_ambient": {
-      "groups": 221,
-      "top1": 0.6425339366515838,
-      "r5": 0.9773755656108597,
-      "r10": 0.995475113122172,
-      "mrr": 0.7831699346405229,
-      "medrank": 1
-    },
-    "swap1_crosstype": {
-      "groups": 221,
-      "top1": 0.7058823529411765,
-      "r5": 0.995475113122172,
-      "r10": 1.0,
-      "mrr": 0.8230015082956259,
-      "medrank": 1
-    },
-    "swap2_crosstype": {
-      "groups": 221,
-      "top1": 0.583710407239819,
-      "r5": 0.9819004524886877,
-      "r10": 1.0,
-      "mrr": 0.7350732600732601,
-      "medrank": 1
+    "protocol": "leave-one-dataset-out",
+    "pooled": {
+      "logit": {
+        "rows": 447,
+        "ancestor_top1": 0.5861297539149888,
+        "ancestor_top3": 0.8098434004474273,
+        "ancestor_top5": 0.8702460850111857,
+        "ancestor_mrr": 0.7102973351206202,
+        "ancestor_median_rank": 1.0,
+        "leaf_rows": 222,
+        "exact_top1": 0.6261261261261262,
+        "exact_mrr": 0.7473058730541651
+      },
+      "nb": {
+        "rows": 447,
+        "ancestor_top1": 0.5838926174496645,
+        "ancestor_top3": 0.7807606263982103,
+        "ancestor_top5": 0.8590604026845637,
+        "ancestor_mrr": 0.7021500263250983,
+        "ancestor_median_rank": 1.0,
+        "leaf_rows": 222,
+        "exact_top1": 0.6171171171171171,
+        "exact_mrr": 0.7370078193196571
+      },
+      "pc_wilson": {
+        "rows": 447,
+        "ancestor_top1": 0.5861297539149888,
+        "ancestor_top3": 0.8098434004474273,
+        "ancestor_top5": 0.8702460850111857,
+        "ancestor_mrr": 0.7102973351206202,
+        "ancestor_median_rank": 1.0,
+        "leaf_rows": 222,
+        "exact_top1": 0.6261261261261262,
+        "exact_mrr": 0.7473058730541651
+      }
     }
-  }
+  },
+  "created_at": "2026-11-25T09:15:34Z"
 }

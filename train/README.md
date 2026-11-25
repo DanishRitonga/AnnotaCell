@@ -24,7 +24,7 @@ runtime itself only needs 3.12 (numpy); 3.13 is the joint floor.
 ```bash
 # runtime only (the train group is not installed by default)
 uv sync
-uv run python -m prediction.train --db cellxgene.sqlite
+uv run python -m train.m3_ranker --db cellxgene.sqlite --artifact prediction/model.json
 
 # same venv, training included
 uv run --group train python -m train.<script>
@@ -112,40 +112,59 @@ uv run python -m train.m2_baseline --db cellxgene.sqlite
 ```
 
 Caches `train/.cache/panels.parquet`, `pairs.parquet`, `m2_results.json`
-(gitignored). Result on the 2026-11-24 panels (395 scored rows, 12 folds):
+(gitignored). Result on the 2026-11-24 panels (447 scored rows of 577, 12
+leave-one-dataset-out folds):
 
 | scorer | anc@1 | anc@3 | anc@5 | MRR | exact@1 |
 |---|---:|---:|---:|---:|---:|
-| NB `{pc_wilson, me_norm, vote_frac}` | 0.585 | 0.797 | 0.868 | 0.708 | 0.629 |
-| NB `{log(pc), me_norm, vote_frac}` | 0.575 | 0.792 | 0.856 | 0.703 | 0.589 |
-| `pc_wilson` alone | **0.592** | **0.818** | **0.876** | **0.717** | **0.640** |
+| NB `{pc_wilson, me_norm, vote_frac}` | 0.584 | 0.781 | 0.859 | 0.702 | 0.617 |
+| NB `{log(pc), me_norm, vote_frac}` | 0.562 | 0.781 | 0.841 | 0.690 | 0.581 |
+| `pc_wilson` alone | **0.586** | **0.810** | **0.870** | **0.710** | **0.626** |
 
-The model does not beat the single feature: adding `me_norm` or `vote_frac`
-lowers every metric. Do not ship this model.
+The model does not beat the single feature; `me_norm` and `vote_frac` add
+nothing once `pc` is present. Nothing from M2 ships.
 
 ## M3 ranker (implemented)
 
 `train/m3_ranker.py` fits a linear conditional logit (listwise softmax, shared
-weights) on the same cached pair table and folds. `--features` selects the arm.
+weights), evaluates it on the same folds, and can write the serve artifact with
+a conformal calibration.
 
 ```bash
-uv run python -m train.m3_ranker --db cellxgene.sqlite
+# evaluate the relative-feature ranker
+uv run python -m train.m3_ranker --db cellxgene.sqlite --features pc_rel,pc_rank
+# write the shipped artifact (single feature, unit weight, calibrated)
+uv run python -m train.m3_ranker --db cellxgene.sqlite --features pc_wilson \
+    --artifact prediction/model.json --coverage 0.9
 ```
 
-`pairs.parquet` also carries three row-relative specificity transforms computed
-in `build_table`, per gene and among the tissue's candidates: `pc_rel` (mean
-`pc / max pc`), `pc_rank` (mean percentile of `pc`) and `pc_win` (share of genes
-where the candidate is the top expresser).
+`pairs.parquet` carries the row-relative features computed by the shared
+`score_rows`: `pc_rel` (mean `pc / max pc` per gene) and `pc_rank` (mean
+percentile of `pc` per gene).
 
 | scorer | anc@1 | anc@3 | anc@5 | MRR | exact@1 |
 |---|---:|---:|---:|---:|---:|
-| logit `{pc_rel, pc_rank}` | **0.625** | 0.803 | 0.871 | **0.734** | **0.665** |
-| `pc_rel` alone | 0.610 | 0.797 | 0.873 | 0.724 | 0.650 |
-| `pc_rank` alone | 0.600 | 0.808 | 0.876 | 0.722 | 0.665 |
-| `pc_wilson` alone | 0.592 | **0.818** | **0.876** | 0.717 | 0.640 |
+| logit `{pc_rel, pc_rank}` | **0.609** | 0.792 | 0.859 | **0.719** | 0.653 |
+| `pc_rank` alone | 0.595 | 0.794 | 0.861 | 0.713 | 0.653 |
+| `pc_rel` alone | 0.595 | 0.792 | 0.864 | 0.711 | 0.631 |
+| `pc_wilson` alone | 0.586 | **0.810** | **0.870** | 0.710 | 0.626 |
 
-Nested selection chose `{pc_rel, pc_rank}` in all 12 outer folds and scored the
-same, so the gain is not arm-selection bias. Paired ancestor@1 +23/−10,
-McNemar p = 0.035, bootstrap CI [+0.005, +0.063]. The gain is at the top:
-anc@3/@5 do not improve. Serve-time features and conformal calibration are
-still missing, so nothing is shippable yet.
+Paired ancestor@1 +27/−17, McNemar p = 0.174 (CI [−0.007, +0.051]); `pc_rank`
+vs `pc_wilson` p = 0.70 / 0.35 (ancestor@1 / exact@1). Nested selection picked
+`{pc_rel, pc_rank}` in 10/12 folds and scored 0.584 anc@1 / 0.640 exact@1 —
+the gain does not survive honest selection. The shipped artifact is therefore
+the calibrated `pc_wilson`; the logit stays one flag away.
+
+## Serve artifact
+
+`prediction/model.json` is written by `train.m3_ranker --artifact`. Format
+`version 2, kind: linear`: `features`, `weights` (no intercept), the snapshot,
+the training table provenance, the leave-one-dataset-out evaluation, and the
+conformal calibration (`global_q`, plus per-tissue `q` for tissues with >= 20
+rows). `CellTypePredictor` scores candidates with `w · x`, ranks only gated
+candidates, and returns `set_cell_ids` = leaves within `q` of the top score plus
+their lowest common ancestor (`set_node_id`). Serving is strict-cache by
+default (`allow_network=False`): it never fetches or writes expression, so the
+features are computed from exactly the pinned snapshot the model was trained on.
+Genes without cached rows are reported in `uncached_genes` and excluded from the
+gate, matching training.
