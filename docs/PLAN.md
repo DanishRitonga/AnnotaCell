@@ -185,6 +185,19 @@ data; M2 ablates `{pc_wilson, me_norm, vote_frac}` against
 `{log(pc), me_norm, vote_frac}` on identical rows; add no cell-count features;
 the `gmax` fix is a correctness fix with no expected metric gain.
 
+**M2 result (2026-11-25, leave-one-dataset-out, 398 scored rows of 578;
+102 unreachable, 78 without an eligible positive; 37,462 pairs, 1,114
+positives).** NB on `{pc_wilson, me_norm, vote_frac}`: ancestor@1 0.588,
+@3 0.799, @5 0.869, MRR 0.711, exact@1 0.633. `pc_wilson` alone: 0.595,
+0.819, 0.877, 0.719, 0.643. `log(pc)` arm: 0.578, 0.794, 0.857, 0.705, 0.593.
+Feature ablation (ancestor@1 / exact@1): `pc` 0.595/0.643, `pc+me`
+0.590/0.638, `pc+vote` 0.588/0.623, all three 0.588/0.633, `me+vote`
+0.530/0.533; training on eligible pairs only gives 0.585/0.618. Per dataset the
+model wins only on brain (+0.079) and bone marrow (+0.027) and loses on heart
+(−0.047) and skin (−0.077). **Conclusion: the two extra features double-count
+correlated evidence and add noise; nothing from M2 ships.** M3 must beat
+0.595/0.643 (ancestor@1 / exact@1) or the ranker is not justified.
+
 **Gene co-occurrence — deferred to M5, not part of M2.** The snapshot supports a gene-gene similarity directly
 (6,286 genes × 6,712 `(tissue, cell)` units; binarize `pc ≥ 0.1` into bitmasks,
 Jaccard in ~8 s). Panel genes are far more co-occurring than random 20-gene
@@ -231,6 +244,10 @@ accuracy at each depth plus exact@1 on leaves and ancestor@1 over the closure.
 - Stratify by purity and K; K ≤ 2 is largely unrecoverable.
 - Splits by dataset and donor, never by cluster.
 - Report the `pc_wilson`-only baseline alongside the model in every artifact.
+- Protocol as implemented in `train/m2_baseline.py`: leave-one-dataset-out over
+  the 12 datasets; rank only eligible candidates; average-rank ties; the truth
+  counts as reached when any descendant leaf ranks; `exact@1` only on leaf
+  truths; identical row sets for every scorer.
 - Report **reachable rows** separately: a row whose truth fails the `n_present`
   gate cannot be ranked top-1 (59/475 today). Report per-tissue tables; 5 of the
   22 panels are below 50% label coverage and 46 rows have ≤1 eligible candidate.
@@ -303,7 +320,7 @@ only: does the model rank better with more examples per tissue?
 |---|---|---|
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
-| M2 | baseline evaluation | ancestor@k, MRR, set coverage; `pc_wilson` baseline reported |
+| M2 | baseline evaluation (done 2026-11-25) | 398 scored rows, 12 LODO folds: NB(3 features) 0.588 anc@1 / 0.633 exact@1 vs `pc_wilson` 0.595 / 0.643 — the model does not beat the baseline, so nothing ships from M2 |
 | M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
 | M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
