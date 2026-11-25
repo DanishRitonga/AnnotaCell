@@ -191,6 +191,20 @@ built from highly expressed genes are harder (baseline top-1 0.54 / 0.49 / 0.49
 predictor of absolute-scoring success is the share of genes on which the truth
 is the top expresser (ρ = 0.66; the truth is top on only 38.4% of genes).
 
+**Why mean expression does not help (checked 2026-11-25).** CELLxGENE's gene
+pages show `me` and `pc` together because for one gene they answer different
+questions (how strongly vs how many). Here they are not independent:
+pair-level ρ(`me`, `pc`) = 0.395, candidate-level ρ(`me_rel`, `pc_rel`) = 0.562,
+and the rollup's `me` is a mean over all cells of the group, so low prevalence
+mechanically lowers it. Relative `me` is also weak alone: `me_rel` 0.369
+ancestor@1 / 0.419 exact@1, `me_rank` 0.289 / 0.333, versus `pc_rel` 0.595 /
+0.631 — the log scale compresses differences between candidates. Adding
+`me_rank` to `pc_rel` gives 0.611 vs 0.595 (+12/−5, p = 0.143; weight 1.9
+against 5.5), and the gain does not concentrate where intensity should matter
+(+2/+3/+1/+1 across truth-prevalence quartiles). The panels are Wilcoxon DE
+genes filtered on detection (`nnz`, `pct_group`), which biases them toward
+prevalence; an intensity-driven panel would be the fair test of `me`.
+
 **Calibration.** Split conformal on the out-of-fold gap between the best wrong
 candidate and the best positive: include leaves within `q` of the top score and
 report their lowest common ancestor. Global `q` at 90% coverage gives 0.904
