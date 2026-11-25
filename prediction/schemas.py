@@ -49,6 +49,8 @@ class Prediction(BaseModel):
     vote_frac: float
     pc_rel: float = 0.0
     pc_rank: float = 0.0
+    me_rel: float = 0.0
+    me_rank: float = 0.0
     n_present: int
     eligible: bool
     rank: int

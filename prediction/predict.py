@@ -156,6 +156,8 @@ class CellTypePredictor:
                     vote_frac=feature.vote_frac,
                     pc_rel=feature.pc_rel,
                     pc_rank=feature.pc_rank,
+                    me_rel=feature.me_rel,
+                    me_rank=feature.me_rank,
                     n_present=feature.n_present,
                     eligible=eligible,
                     rank=rank,
