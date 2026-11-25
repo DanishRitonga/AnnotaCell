@@ -197,6 +197,20 @@ feature that carries the intensity signal. `me_rel` weight is larger than
 artifact is therefore `{pc_rel, me_rel}`; `pc_wilson` stays the reported
 baseline.
 
+**Model zoo (2026-11-25, pooled table).** Pairwise logistic (Bradley–Terry)
+on the same two features: ancestor@1 0.536, exact@1 0.575 — identical top-1 to
+the listwise logit (p = 1.00) and worse exact@1 (p = 0.30). Its fitted weights
+are much more pc-heavy (7.59 vs 2.27) yet the ranking is unchanged, which says
+the two-feature linear family is exhausted. Unweighted rank averaging (Borda
+over the two features) is significantly worse (0.464 / 0.527, p < 0.001 both).
+Per-tissue shrinkage of the logit toward the global weights (λ = 10) is
+identical (0.534 / 0.590, p = 0.88 / 1.00): there is not enough data per tissue
+for separate slopes. Do not add gradient-boosted rankers (two features, 921
+rows), per-level classifiers (1–26 rows per tissue-level), or deeper models. The
+untested model class that still matches the label structure is a hierarchical
+(parent-conditional) softmax; a set-shape/cosine scorer is the cheap untested
+alternative.
+
 **Aggregation check (why the relative view is plausible).** Magnitude is not
 specificity: across 6,716 (row, gene) instances, ρ(max `pc`,
 `(max−median)/max`) = −0.01, ρ(global max `me`, specificity) = −0.07, and both
