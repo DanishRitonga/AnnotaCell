@@ -185,18 +185,32 @@ data; M2 ablates `{pc_wilson, me_norm, vote_frac}` against
 `{log(pc), me_norm, vote_frac}` on identical rows; add no cell-count features;
 the `gmax` fix is a correctness fix with no expected metric gain.
 
-**M2 result (2026-11-25, leave-one-dataset-out, 398 scored rows of 578;
-102 unreachable, 78 without an eligible positive; 37,462 pairs, 1,114
-positives).** NB on `{pc_wilson, me_norm, vote_frac}`: ancestor@1 0.588,
-@3 0.799, @5 0.869, MRR 0.711, exact@1 0.633. `pc_wilson` alone: 0.595,
-0.819, 0.877, 0.719, 0.643. `log(pc)` arm: 0.578, 0.794, 0.857, 0.705, 0.593.
-Feature ablation (ancestor@1 / exact@1): `pc` 0.595/0.643, `pc+me`
-0.590/0.638, `pc+vote` 0.588/0.623, all three 0.588/0.633, `me+vote`
-0.530/0.533; training on eligible pairs only gives 0.585/0.618. Per dataset the
+**M2 result (2026-11-25, leave-one-dataset-out).** Row accounting: 578 rows ->
+102 unreachable -> 58 with no eligible candidate, 4 with one, 19 without an
+eligible positive -> 395 scored; 37,462 pairs, 1,114 positives, 15,358 eligible
+(the metric fix excludes single-candidate rows). NB on
+`{pc_wilson, me_norm, vote_frac}`: ancestor@1 0.585, @3 0.797, @5 0.868, MRR
+0.708, exact@1 0.629. `pc_wilson` alone: 0.592, 0.818, 0.876, 0.717, 0.640.
+`log(pc)` arm: 0.575, 0.792, 0.856, 0.703, 0.589. Feature ablation
+(ancestor@1 / exact@1): `pc` 0.592/0.640, `pc+me` 0.587/0.635, `pc+vote`
+0.585/0.619, all three 0.585/0.629, `me+vote` 0.527/0.528. Per dataset the
 model wins only on brain (+0.079) and bone marrow (+0.027) and loses on heart
 (−0.047) and skin (−0.077). **Conclusion: the two extra features double-count
-correlated evidence and add noise; nothing from M2 ships.** M3 must beat
-0.595/0.643 (ancestor@1 / exact@1) or the ranker is not justified.
+correlated evidence and add noise; nothing from M2 ships.**
+
+**M3 result (2026-11-25, same folds and rows).** Linear conditional logit on
+`{pc_rel, pc_rank}`: ancestor@1 0.625, @3 0.803, @5 0.871, MRR 0.734, exact@1
+0.665. Baseline `pc_wilson`: 0.592 / 0.818 / 0.876 / 0.717 / 0.640. Nested
+selection (arm chosen inside each outer fold) picked `{pc_rel, pc_rank}` in all
+12 folds and scored identically, so the gain is not arm-selection bias. Paired
+ancestor@1: +23/−10, McNemar p = 0.035, bootstrap 95% CI [+0.005, +0.063].
+`pc_rel` = mean over present genes of `pc / max pc` among the tissue's
+candidates; `pc_rank` = mean percentile of the candidate's `pc` per gene. Both
+are row-relative transforms of the same `/query` rows, no fitted weights.
+Single-feature: `pc_rel` 0.610/0.650, `pc_rank` 0.600/0.665, `pc_wilson`
+0.592/0.640, `pc_win` 0.516/0.538. The gain is at the top: @3/@5 do not
+improve. Not shippable yet — `prediction/features.py` and `predict` do not
+compute the specificity transforms, and the artifact is NB-shaped.
 
 **Gene co-occurrence — deferred to M5, not part of M2.** The snapshot supports a gene-gene similarity directly
 (6,286 genes × 6,712 `(tissue, cell)` units; binarize `pc ≥ 0.1` into bitmasks,
@@ -322,7 +336,7 @@ only: does the model rank better with more examples per tissue?
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation (done 2026-11-25) | 398 scored rows, 12 LODO folds: NB(3 features) 0.588 anc@1 / 0.633 exact@1 vs `pc_wilson` 0.595 / 0.643 — the model does not beat the baseline, so nothing ships from M2 |
 | M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
-| M3 | ranker + calibration | linear conditional logit; per-tissue conformal sets |
+| M3 | ranker + calibration (ranker done 2026-11-25) | conditional logit `{pc_rel, pc_rank}`: 0.625 anc@1 / 0.665 exact@1 (+0.033/+0.025 over `pc_wilson`, p = 0.035), stable under nested selection; serve-time features and conformal sets still to do |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 
