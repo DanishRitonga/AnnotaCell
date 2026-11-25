@@ -63,6 +63,23 @@ PROBE_HOSTS = [
 WORK = Path("/tmp/annotacell")
 H5AD_DIR = WORK / "h5ad"
 OUT_DIR = WORK / "panels"
+PANELS = {
+    "expression": {
+        "root": "panels",
+        "selection": (
+            "blacklist + logfc>=0.5 + nnz>=min(25,n_cells) + "
+            "pct_group>=0.1 + pct_rest<=0.5, top k by logfc"
+        ),
+    },
+    "intensity": {
+        "root": "panels-intensity",
+        "selection": (
+            "blacklist + logfc>=0.5 + pct_rest<=0.5 (no detection floor), "
+            "top k by mean expression among the cluster's expressing cells"
+        ),
+    },
+}
+DEFAULT_PANEL = "expression"
 MAX_JOBS = 20
 GROUP_CANDIDATES = [
     "clusters.high.res",
@@ -538,7 +555,11 @@ def run_build(
     tissue_name: str | None = None,
     output_slug: str | None = None,
     keep_h5ad: bool = False,
+    panel: str = DEFAULT_PANEL,
 ) -> dict:
+    if panel not in PANELS:
+        raise ValueError(f"unknown panel mode {panel!r}; expected one of {sorted(PANELS)}")
+    root_name = PANELS[panel]["root"]
     started = time.perf_counter()
     k = max(1, min(k, 50))
     cap = max(100, min(cap, 5000))
@@ -597,6 +618,7 @@ def run_build(
             download_seconds,
             load_seconds,
             started,
+            panel,
         )
     adata = adata[mask.to_numpy()]
     if adata.raw is not None:
@@ -669,6 +691,22 @@ def run_build(
         src, groupby=group, method="wilcoxon", n_genes=src.n_vars, pts=True
     )
 
+    cluster_intensity = {}
+    if panel == "intensity":
+        # Mean normalized expression among the cluster's expressing cells: the
+        # per-cell intensity, which is not diluted by prevalence the way the
+        # mean over all cells (`me`) is. `me = pc * me_pos` exactly, so `me_pos`
+        # is the quantity a strong-in-few-cells panel should rank by.
+        group_values = src.obs[group].astype(str).to_numpy()
+        for cluster in src.obs[group].cat.categories:
+            block = src.X[group_values == str(cluster)]
+            totals = np.asarray(block.sum(axis=0)).ravel()
+            positive = block.getnnz(axis=0) if hasattr(block, "getnnz") else (block != 0).sum(axis=0)
+            positive = np.asarray(positive).ravel()
+            with np.errstate(invalid="ignore", divide="ignore"):
+                mean_positive = np.divide(totals, positive, out=np.zeros_like(totals), where=positive > 0)
+            cluster_intensity[str(cluster)] = pd.Series(mean_positive, index=src.var_names)
+
     group_sizes = src.obs[group].astype(str).value_counts()
     symbols = src.var["feature_name"].to_dict() if "feature_name" in src.var else {}
 
@@ -689,39 +727,50 @@ def run_build(
         frame["gene"] = frame["gene"].astype(str)
         frame["nnz"] = frame["pct_group"] * n_cells
         frame = frame[~frame["gene"].isin(MARKER_BLACKLIST)]
-        frame = frame[
-            frame["logfc"].notna()
-            & (frame["logfc"] >= 0.5)
-            & (frame["nnz"] >= min(25, n_cells))
-            & (frame["pct_group"] >= 0.1)
-            & (frame["pct_rest"] <= 0.5)
-        ]
-        frame = frame.sort_values("logfc", ascending=False).head(k)
+        if panel == "intensity":
+            frame["me_pos"] = frame["gene"].map(cluster_intensity[str(cluster)])
+            frame = frame[
+                frame["logfc"].notna()
+                & (frame["logfc"] >= 0.5)
+                & (frame["pct_rest"] <= 0.5)
+                & (frame["me_pos"] > 0)
+            ]
+            frame = frame.sort_values("me_pos", ascending=False).head(k)
+        else:
+            frame = frame[
+                frame["logfc"].notna()
+                & (frame["logfc"] >= 0.5)
+                & (frame["nnz"] >= min(25, n_cells))
+                & (frame["pct_group"] >= 0.1)
+                & (frame["pct_rest"] <= 0.5)
+            ]
+            frame = frame.sort_values("logfc", ascending=False).head(k)
         for rank, row in enumerate(frame.itertuples(index=False), start=1):
-            rows.append(
-                {
-                    "cluster": str(cluster),
-                    "gene": row.gene,
-                    "symbol": symbols.get(row.gene),
-                    "score": float(row.scores),
-                    "logfc": float(row.logfc),
-                    "pct_group": float(row.pct_group),
-                    "pct_rest": float(row.pct_rest),
-                    "rank": rank,
-                }
-            )
-    panel = pd.DataFrame(rows)
-    if panel.empty:
+            item = {
+                "cluster": str(cluster),
+                "gene": row.gene,
+                "symbol": symbols.get(row.gene),
+                "score": float(row.scores),
+                "logfc": float(row.logfc),
+                "pct_group": float(row.pct_group),
+                "pct_rest": float(row.pct_rest),
+                "rank": rank,
+            }
+            if panel == "intensity":
+                item["me_pos"] = float(row.me_pos)
+            rows.append(item)
+    panel_frame = pd.DataFrame(rows)
+    if panel_frame.empty:
         raise EmptyTissue("empty panel")
     log.info(
         "DE done %s: %d clusters, %d cells used, %d panel rows",
         dataset_id,
-        panel["cluster"].nunique(),
+        panel_frame["cluster"].nunique(),
         src.n_obs,
-        len(panel),
+        len(panel_frame),
     )
 
-    labels_out = labels[labels[group].astype(str).isin(panel["cluster"].unique())].copy()
+    labels_out = labels[labels[group].astype(str).isin(panel_frame["cluster"].unique())].copy()
     labels_out = labels_out.rename(columns={group: "cluster"})
     labels_out["tissue_id"] = tissue_id
     labels_out["tissue_name"] = tissue_name
@@ -756,10 +805,8 @@ def run_build(
         "group_col": group,
         "label_col": label,
         "label_name_col": label_name_col,
-        "panel_selection": (
-            "blacklist + logfc>=0.5 + nnz>=min(25,n_cells) + "
-            "pct_group>=0.1 + pct_rest<=0.5, top k by logfc"
-        ),
+        "panel": panel,
+        "panel_selection": PANELS[panel]["selection"],
         "blacklist_genes": len(MARKER_BLACKLIST),
         "k": k,
         "cap": cap,
@@ -770,7 +817,7 @@ def run_build(
         "n_cells_used": int(src.n_obs),
         "n_genes_total": n_genes_total,
         "n_genes_used": int(src.n_vars),
-        "n_clusters": int(panel["cluster"].nunique()),
+        "n_clusters": int(panel_frame["cluster"].nunique()),
         "download_seconds": download_seconds,
         "load_seconds": load_seconds,
         "build_seconds": round(time.perf_counter() - started, 2),
@@ -787,9 +834,10 @@ def run_build(
     slug = output_slug or (
         tissue_id.replace(":", "_").replace("/", "_") if tissue_id else ""
     )
-    outdir = OUT_DIR / dataset_id / slug if slug else OUT_DIR / dataset_id
+    out_dir_root = WORK / root_name
+    outdir = out_dir_root / dataset_id / slug if slug else out_dir_root / dataset_id
     outdir.mkdir(parents=True, exist_ok=True)
-    panel.to_csv(outdir / "panels.csv", index=False)
+    panel_frame.to_csv(outdir / "panels.csv", index=False)
     labels_out.to_csv(outdir / "labels.csv", index=False)
     (outdir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
@@ -811,12 +859,14 @@ def run_build(
             folder_path=str(outdir),
             repo_id=repo,
             repo_type="dataset",
-            path_in_repo=(f"panels/{dataset_id}/{slug}" if slug else f"panels/{dataset_id}"),
+            path_in_repo=(
+                f"{root_name}/{dataset_id}/{slug}" if slug else f"{root_name}/{dataset_id}"
+            ),
             commit_message=f"panels {dataset_id} {slug}",
         )
         uploaded = True
         hf_path = f"{repo}/" + (
-            f"panels/{dataset_id}/{slug}" if slug else f"panels/{dataset_id}"
+            f"{root_name}/{dataset_id}/{slug}" if slug else f"{root_name}/{dataset_id}"
         )
         log.info("uploaded %s to %s", dataset_id, hf_path)
     else:
@@ -837,7 +887,7 @@ def run_build(
         "n_cells_used": manifest["n_cells_used"],
         "n_genes_used": manifest["n_genes_used"],
         "n_clusters": manifest["n_clusters"],
-        "panel_rows": len(panel),
+        "panel_rows": len(panel_frame),
         "tissue_id": tissue_id,
         "tissue_name": tissue_name,
         "n_tissues": n_tissues,
@@ -849,7 +899,7 @@ def run_build(
                 "slug": slug,
                 "n_cells": n_cells_tissue,
                 "n_clusters": manifest["n_clusters"],
-                "panel_rows": len(panel),
+                "panel_rows": len(panel_frame),
                 "uploaded": uploaded,
                 "hf_path": hf_path,
                 "local_dir": str(outdir),
@@ -884,7 +934,9 @@ def _run_multi(
     download_seconds,
     load_seconds,
     started,
+    panel,
 ) -> dict:
+    root_name = PANELS[panel]["root"]
     H5AD_DIR.mkdir(parents=True, exist_ok=True)
     dest = H5AD_DIR / f"{dataset_id}.h5ad"
     download(info["url"], dest, info.get("size") or 0)
@@ -925,6 +977,7 @@ def _run_multi(
                 tissue_name=wmg.get(tid, tid),
                 output_slug=_slug(tid),
                 keep_h5ad=True,
+                panel=panel,
             )
         except EmptyTissue as exc:
             skipped.append({"tissue_id": tid, "n_cells": int(n), "reason": str(exc)})
@@ -932,10 +985,10 @@ def _run_multi(
         results.append(result)
     if not results:
         raise ValueError("no tissue passed min_cells/min_purity")
-    root = OUT_DIR / dataset_id
+    root = WORK / root_name / dataset_id
     root.mkdir(parents=True, exist_ok=True)
     tissues = [
-        {**r["tissues"][0], "path": f"panels/{dataset_id}/{r['tissues'][0]['slug']}"}
+        {**r["tissues"][0], "path": f"{root_name}/{dataset_id}/{r['tissues'][0]['slug']}"}
         for r in results
     ]
     manifest = {
@@ -952,10 +1005,8 @@ def _run_multi(
         "group_col": group_col,
         "label_col": results[0]["label_col"],
         "label_name_col": results[0]["label_name_col"],
-        "panel_selection": (
-            "blacklist + logfc>=0.5 + nnz>=min(25,n_cells) + "
-            "pct_group>=0.1 + pct_rest<=0.5, top k by logfc"
-        ),
+        "panel": panel,
+        "panel_selection": PANELS[panel]["selection"],
         "blacklist_genes": len(MARKER_BLACKLIST),
         "k": k,
         "cap": cap,
@@ -998,7 +1049,7 @@ def _run_multi(
         )
         api.upload_file(
             path_or_fileobj=str(root / "manifest.json"),
-            path_in_repo=f"panels/{dataset_id}/manifest.json",
+            path_in_repo=f"{root_name}/{dataset_id}/manifest.json",
             repo_id=repo,
             repo_type="dataset",
             commit_message=f"manifest {dataset_id}",
@@ -1006,14 +1057,14 @@ def _run_multi(
         for name in ("panels.csv", "labels.csv"):
             try:
                 api.delete_file(
-                    path_in_repo=f"panels/{dataset_id}/{name}",
+                    path_in_repo=f"{root_name}/{dataset_id}/{name}",
                     repo_id=repo,
                     repo_type="dataset",
                     commit_message=f"remove stale {name}",
                 )
             except Exception:  # noqa: BLE001
                 pass
-        hf_path = f"{repo}/panels/{dataset_id}"
+        hf_path = f"{repo}/{root_name}/{dataset_id}"
     dest.unlink(missing_ok=True)
     gc.collect()
     return {
@@ -1134,8 +1185,11 @@ def build_endpoint(
     min_purity: float = 0.0,
     min_genes: int = 200,
     upload: bool = True,
+    panel: str = DEFAULT_PANEL,
     x_build_token: str | None = Header(default=None),
 ) -> dict:
+    if panel not in PANELS:
+        raise HTTPException(status_code=400, detail=f"unknown panel {panel!r}")
     token = os.getenv("BUILD_TOKEN")
     if token and x_build_token != token:
         raise HTTPException(status_code=401, detail="bad build token")
@@ -1151,6 +1205,7 @@ def build_endpoint(
         "min_purity": min_purity,
         "min_genes": min_genes,
         "upload": upload,
+        "panel": panel,
     }
     try:
         threading.Thread(target=_run_job, args=(job_id, params), daemon=True).start()

@@ -44,8 +44,8 @@ def list_datasets(space: str) -> list[tuple[str, str]]:
     return items
 
 
-def manifest_exists(repo: str, dataset_id: str) -> bool:
-    url = f"https://huggingface.co/datasets/{repo}/resolve/main/panels/{dataset_id}/manifest.json"
+def manifest_exists(repo: str, dataset_id: str, root: str = "panels") -> bool:
+    url = f"https://huggingface.co/datasets/{repo}/resolve/main/{root}/{dataset_id}/manifest.json"
     try:
         return requests.get(url, timeout=30).status_code == 200
     except requests.RequestException:
@@ -59,6 +59,7 @@ def build_one(
     cap: int,
     poll: int = 5,
     timeout: int = 1800,
+    panel: str = "expression",
 ) -> dict[str, Any]:
     deadline = time.time() + timeout
     response = None
@@ -66,7 +67,7 @@ def build_one(
         try:
             response = requests.post(
                 f"{space}/build",
-                params={"dataset_id": dataset_id, "k": k, "cap": cap},
+                params={"dataset_id": dataset_id, "k": k, "cap": cap, "panel": panel},
                 timeout=60,
             )
         except requests.RequestException as exc:
@@ -113,6 +114,7 @@ def main() -> int:
     parser.add_argument("--cap", type=int, default=2000)
     parser.add_argument("--resume", action="store_true", help="skip datasets with a manifest")
     parser.add_argument("--force", action="store_true", help="rebuild even when a manifest exists")
+    parser.add_argument("--panel", default="expression", choices=["expression", "intensity"])
     parser.add_argument("--timeout", type=int, default=1800, help="seconds per dataset")
     args = parser.parse_args()
 
@@ -127,13 +129,16 @@ def main() -> int:
         print("no datasets selected", file=sys.stderr)
         return 2
 
+    root = "panels-intensity" if args.panel == "intensity" else "panels"
     failures: list[tuple[str, str, Any]] = []
     for dataset_id, label in items:
-        if args.resume and not args.force and manifest_exists(args.dataset_repo, dataset_id):
+        if args.resume and not args.force and manifest_exists(args.dataset_repo, dataset_id, root):
             print(f"SKIP {label} {dataset_id}", flush=True)
             continue
         print(f"BUILD {label} {dataset_id}", flush=True)
-        job = build_one(args.space, dataset_id, args.k, args.cap, timeout=args.timeout)
+        job = build_one(
+            args.space, dataset_id, args.k, args.cap, timeout=args.timeout, panel=args.panel
+        )
         summary = {key: job.get(key) for key in RESULT_KEYS}
         print("RESULT", label, json.dumps(summary, default=str), flush=True)
         if job.get("status") != "done" or not job.get("uploaded"):

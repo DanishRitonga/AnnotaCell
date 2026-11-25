@@ -185,14 +185,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="M3 conditional-logit ranker.")
     parser.add_argument("--db", default="cellxgene.sqlite")
     parser.add_argument("--features", default=",".join(FEATURES))
-    parser.add_argument("--table", default=str(CACHE / "pairs.parquet"))
-    parser.add_argument("--out", default=str(CACHE / "m3_results.json"))
+    parser.add_argument("--panel", default="expression", choices=["expression", "intensity"])
+    parser.add_argument("--table", help="pair table (default: the panel's cache)")
+    parser.add_argument("--out", help="results path (default: the panel's cache)")
     parser.add_argument("--artifact", help="write the serve artifact (e.g. prediction/model.json)")
     parser.add_argument("--coverage", type=float, default=0.9, help="conformal target coverage")
     args = parser.parse_args()
     features = [f.strip() for f in args.features.split(",") if f.strip()]
+    suffix = "" if args.panel == "expression" else "-intensity"
+    table_path = Path(args.table) if args.table else CACHE / f"pairs{suffix}.parquet"
+    out_path = Path(args.out) if args.out else CACHE / f"m3_results{suffix}.json"
 
-    table = pd.read_parquet(args.table)
+    table = pd.read_parquet(table_path)
     missing = [f for f in features if f not in table.columns]
     if missing:
         raise SystemExit(f"missing feature columns: {missing}; rebuild the pair table")
@@ -218,7 +222,7 @@ def main() -> int:
         per_fold.append(fold)
 
     results = {"features": features, "pooled": pooled, "folds": per_fold, "weights": weights}
-    Path(args.out).write_text(json.dumps(results, indent=2) + "\n")
+    out_path.write_text(json.dumps(results, indent=2) + "\n")
 
     print(f"features {features}")
     print(f"{'scorer':10}{'rows':>6}{'anc@1':>8}{'anc@3':>8}{'anc@5':>8}{'mrr':>7}{'exact@1':>9}")
@@ -244,7 +248,7 @@ def main() -> int:
             f"  conformal q={cal['global_q']:.4f} coverage={cal['global_empirical_coverage']:.3f} "
             f"rows={cal['global_rows']} per-tissue={len(cal['per_tissue'])}"
         )
-    print(f"wrote {args.out}")
+    print(f"wrote {out_path}")
     return 0
 
 

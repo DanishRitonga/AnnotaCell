@@ -11,7 +11,8 @@ Downloads a CELLxGENE Discover dataset, extracts raw counts, runs one-vs-rest
 Wilcoxon on an existing cluster column, and emits `panels.csv`, `labels.csv`
 and `manifest.json`. Dataset cells are mapped to coarse tissues through the
 ontology (CLO/UBERON ancestor query) and written per tissue under
-`panels/{dataset_id}/{tissue_slug}/`; a root `manifest.json` lists the tissues.
+`panels/{dataset_id}/{tissue_slug}/` (or `panels-intensity/` for the intensity
+variant); a root `manifest.json` lists the tissues.
 Panel selection is ETL-side: drop the ribosome/mitochondrion blacklist
 (`marker_gene_blacklist.json`, grouped by organism), keep `logFC >= 0.5`, `nnz >= min(25, n_cells)`,
 `pct_group >= 0.1`, and `pct_rest <= 0.5`, then take the top `k` by `logFC`.
@@ -42,6 +43,9 @@ Built for a 2 vCPU / 16 GB Docker Space.
 - `min_purity` — minimum majority-label fraction (default 0.0)
 - `min_genes` — minimum genes per cell (default 200)
 - `upload` — upload artifacts to the HF dataset (default true)
+- `panel` — `expression` (default; detection-filtered, ranked by logfc, written
+  under `panels/`) or `intensity` (no detection floor, ranked by mean expression
+  among the cluster's expressing cells, written under `panels-intensity/`)
 
 Example:
 

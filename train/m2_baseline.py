@@ -37,16 +37,19 @@ LOGPC_FEATURES = ("log_pc", "me_norm", "vote_frac")
 ZERO = (0.0, 0.0, 0.0)
 
 
-def load_panels(repo: str = REPO) -> pd.DataFrame:
+PANEL_ROOTS = {"expression": "panels", "intensity": "panels-intensity"}
+
+
+def load_panels(repo: str = REPO, root: str = "panels") -> pd.DataFrame:
     """One row per cluster: dataset, tissue, truth label, and its panel genes."""
     tree = requests.get(
-        f"https://huggingface.co/api/datasets/{repo}/tree/main/panels", timeout=60
+        f"https://huggingface.co/api/datasets/{repo}/tree/main/{root}", timeout=60
     ).json()
     datasets = sorted(e["path"].split("/")[-1] for e in tree if e["type"] == "directory")
     rows = []
     for dataset in datasets:
         manifest = requests.get(
-            f"https://huggingface.co/datasets/{repo}/resolve/main/panels/{dataset}/manifest.json",
+            f"https://huggingface.co/datasets/{repo}/resolve/main/{root}/{dataset}/manifest.json",
             timeout=120,
         ).json()
         for tissue in manifest["tissues"]:
@@ -142,6 +145,8 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
                     "log_pc": log_pc.get(cell, 0.0),
                     "pc_rel": feature.pc_rel,
                     "pc_rank": feature.pc_rank,
+                    "me_rel": feature.me_rel,
+                    "me_rank": feature.me_rank,
                     "n_present": feature.n_present,
                     "y": int(cell in positives),
                 }
@@ -217,21 +222,23 @@ def main() -> int:
     parser.add_argument("--out", default=str(CACHE / "m2_results.json"))
     parser.add_argument("--rebuild", action="store_true", help="ignore the cached feature table")
     parser.add_argument("--refresh-panels", action="store_true", help="re-download panels")
+    parser.add_argument("--panel", default="expression", choices=sorted(PANEL_ROOTS))
     args = parser.parse_args()
 
     CACHE.mkdir(parents=True, exist_ok=True)
-    table_path = CACHE / "pairs.parquet"
+    suffix = "" if args.panel == "expression" else "-intensity"
+    table_path = CACHE / f"pairs{suffix}.parquet"
     if table_path.exists() and not args.rebuild:
         table = pd.read_parquet(table_path)
         print(f"loaded {len(table)} pairs from {table_path}")
     else:
         con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
         client = CellxGeneClient(args.db)
-        panels_path = CACHE / "panels.parquet"
+        panels_path = CACHE / f"panels{suffix}.parquet"
         if panels_path.exists() and not args.refresh_panels:
             rows = pd.read_parquet(panels_path)
         else:
-            rows = load_panels(args.repo)
+            rows = load_panels(args.repo, PANEL_ROOTS[args.panel])
             rows.to_parquet(panels_path)
         print(f"panels: {len(rows)} rows over {rows.dataset.nunique()} datasets")
         gmax = global_gmax(con)

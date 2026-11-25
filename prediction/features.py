@@ -114,27 +114,67 @@ class CellFeature:
     vote_frac: float = 0.0
     pc_rel: float = 0.0
     pc_rank: float = 0.0
+    me_rel: float = 0.0
+    me_rank: float = 0.0
+
+
+def _relative_stats(values_by_gene: dict[str, dict[str, float]]):
+    """Per-gene maximum and average-rank percentile for a cell -> value mapping."""
+    maxima: dict[str, float] = {}
+    ranks: dict[str, dict[str, float]] = {}
+    for gene, cells in values_by_gene.items():
+        maxima[gene] = max(cells.values())
+        ordered = sorted(cells.items(), key=lambda item: item[1])
+        if len(ordered) == 1:
+            ranks[gene] = {ordered[0][0]: 1.0}
+            continue
+        positions: dict[str, float] = {}
+        position = 0
+        span = len(ordered) - 1
+        while position < len(ordered):
+            stop = position
+            while stop + 1 < len(ordered) and ordered[stop + 1][1] == ordered[position][1]:
+                stop += 1
+            average = ((position + stop) / 2.0) / span
+            for index in range(position, stop + 1):
+                positions[ordered[index][0]] = average
+            position = stop + 1
+        ranks[gene] = positions
+    return maxima, ranks
+
+
+def _relative_means(cell: str, gene_values: dict[str, dict[str, float]],
+                    maxima: dict[str, float], ranks: dict[str, dict[str, float]]):
+    rel_sum = rank_sum = 0.0
+    used = 0
+    for gene, cells in gene_values.items():
+        value = cells.get(cell)
+        if value is None:
+            continue
+        rel_sum += value / maxima[gene]
+        rank_sum += ranks[gene][cell]
+        used += 1
+    if not used:
+        return 0.0, 0.0
+    return rel_sum / used, rank_sum / used
 
 
 def score_rows(rows, genes, gmax) -> dict[str, CellFeature]:
     """Aggregate ``(gene, cell, me, n, pc)`` rows into one feature vector per cell type.
 
-    ``pc_wilson`` and ``me_norm`` are means over the input genes the cell type
-    actually expresses; ``n_present`` is how many those were and ``vote_frac``
-    the share of those genes clearing :data:`VOTE_THRESHOLD`. The vote makes the
-    score robust to a few contaminant genes that pull the mean elsewhere.
+    Absolute features: ``pc_wilson`` and ``me_norm`` are means over the input
+    genes the cell type actually expresses; ``n_present`` is how many those were
+    and ``vote_frac`` the share clearing :data:`VOTE_THRESHOLD`.
 
-    ``pc_rel`` and ``pc_rank`` are the per-gene relative views: for each gene,
-    where the candidate sits among the tissue's candidates, as ``pc / max pc``
-    and as the average-rank percentile. They equalise each gene's weight
-    instead of weighting genes by their expression magnitude, which carries no
-    specificity (see docs/PLAN.md). Both are computed over the same rows the
-    absolute features use, so a candidate that has no row for a gene simply
-    does not contribute to that gene's maximum or rank.
+    Relative features answer "where does this candidate sit among the tissue's
+    candidates for this gene", once per measurement: ``pc_rel`` / ``pc_rank`` for
+    prevalence and ``me_rel`` / ``me_rank`` for mean expression. They equalise
+    each gene's weight instead of weighting genes by their expression magnitude.
     """
     wanted = set(genes)
     sums: dict[str, list[float]] = {}
     gene_pc: dict[str, dict[str, float]] = {}
+    gene_me: dict[str, dict[str, float]] = {}
     for gene, cell, me, n, pc in rows:
         if gene not in wanted or not pc or pc <= 0 or not n or n <= 0:
             continue
@@ -148,47 +188,26 @@ def score_rows(rows, genes, gmax) -> dict[str, CellFeature]:
         acc[2] += 1.0 if bound >= VOTE_THRESHOLD else 0.0
         acc[3] += 1.0
         gene_pc.setdefault(gene, {})[cell] = pc
+        if me is not None:
+            gene_me.setdefault(gene, {})[cell] = me
 
-    gene_max: dict[str, float] = {}
-    gene_rank: dict[str, dict[str, float]] = {}
-    for gene, cells in gene_pc.items():
-        gene_max[gene] = max(cells.values())
-        ordered = sorted(cells.items(), key=lambda item: item[1])
-        if len(ordered) == 1:
-            gene_rank[gene] = {ordered[0][0]: 1.0}
-            continue
-        ranks: dict[str, float] = {}
-        position = 0
-        span = len(ordered) - 1
-        while position < len(ordered):
-            stop = position
-            while stop + 1 < len(ordered) and ordered[stop + 1][1] == ordered[position][1]:
-                stop += 1
-            average = ((position + stop) / 2.0) / span
-            for index in range(position, stop + 1):
-                ranks[ordered[index][0]] = average
-            position = stop + 1
-        gene_rank[gene] = ranks
+    pc_max, pc_rank = _relative_stats(gene_pc)
+    me_max, me_rank = _relative_stats(gene_me)
 
     features = {}
     for cell, (pw, mn, votes, count) in sums.items():
-        rel_sum = rank_sum = 0.0
-        used = 0
-        for gene, cells in gene_pc.items():
-            pc = cells.get(cell)
-            if pc is None:
-                continue
-            rel_sum += pc / gene_max[gene]
-            rank_sum += gene_rank[gene][cell]
-            used += 1
+        pc_rel, pc_rank_value = _relative_means(cell, gene_pc, pc_max, pc_rank)
+        me_rel, me_rank_value = _relative_means(cell, gene_me, me_max, me_rank)
         features[cell] = CellFeature(
             cell_id=cell,
             pc_wilson=pw / count,
             me_norm=mn / count,
             n_present=int(count),
             vote_frac=votes / count,
-            pc_rel=rel_sum / used if used else 0.0,
-            pc_rank=rank_sum / used if used else 0.0,
+            pc_rel=pc_rel,
+            pc_rank=pc_rank_value,
+            me_rel=me_rel,
+            me_rank=me_rank_value,
         )
     return features
 
