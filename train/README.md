@@ -152,16 +152,39 @@ percentile of `pc` per gene).
 Paired ancestor@1 +27/−17, McNemar p = 0.174 (CI [−0.007, +0.051]); `pc_rank`
 vs `pc_wilson` p = 0.70 / 0.35 (ancestor@1 / exact@1). Nested selection picked
 `{pc_rel, pc_rank}` in 10/12 folds and scored 0.584 anc@1 / 0.640 exact@1 —
-the gain does not survive honest selection. The shipped artifact is therefore
-the calibrated `pc_wilson`; the logit stays one flag away.
+the gain does not survive honest selection *on this family*.
+
+## Final model (pooled families)
+
+The intensity family (`--panel intensity`) exposes `me` signal that the
+detection-filtered family hides, so the final model pools both tables
+(leave-one-dataset-out still holds out a dataset's two panels together):
+
+```bash
+uv run python -m train.m2_baseline --db cellxgene.sqlite --panel intensity
+```
+
+| arm (pooled, 1,182 rows / 921 scored) | anc@1 | anc@3 | anc@5 | MRR | exact@1 |
+|---|---:|---:|---:|---:|---:|
+| `{pc_rel, me_rel}` | **0.536** | **0.763** | 0.836 | **0.671** | **0.590** |
+| `{pc_rel, me_rank}` | 0.540 | 0.765 | 0.837 | 0.671 | 0.594 |
+| `pc_wilson` | 0.517 | 0.744 | **0.838** | 0.653 | 0.549 |
+
+Paired vs `pc_wilson`: ancestor@1 +74/−56 (p = 0.136), exact@1 +42/−23
+(p = 0.025). Per family, `{pc_rel, me_rel}` is 0.588/0.635 vs 0.586/0.626 on
+expression panels and 0.487/0.548 vs 0.451/0.477 on intensity panels.
+`{pc_rel, me_rank}` is indistinguishable; `me_rel` is chosen for continuity.
+The artifact is written by the same `write_artifact` path: fitted weights
+4.95 (`pc_rel`) and 6.81 (`me_rel`), conformal q = 2.601 at 0.901 coverage.
 
 ## Serve artifact
 
-`prediction/model.json` is written by `train.m3_ranker --artifact`. Format
-`version 2, kind: linear`: `features`, `weights` (no intercept), the snapshot,
+`prediction/model.json` holds the final `{pc_rel, me_rel}` ranker (format
+`version 2, kind: linear`): `features`, `weights` (no intercept), the snapshot,
 the training table provenance, the leave-one-dataset-out evaluation, and the
 conformal calibration (`global_q`, plus per-tissue `q` for tissues with >= 20
-rows). `CellTypePredictor` scores candidates with `w · x`, ranks only gated
+rows). It is trained on the pooled expression + intensity tables; the artifact
+is written by `write_artifact` from `train.m3_ranker`. `CellTypePredictor` scores candidates with `w · x`, ranks only gated
 candidates, and returns `set_cell_ids` = leaves within `q` of the top score plus
 their lowest common ancestor (`set_node_id`). Serving is strict-cache by
 default (`allow_network=False`): it never fetches or writes expression, so the

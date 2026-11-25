@@ -141,19 +141,24 @@ and serve training diversity plus `/markers` coverage.
 
 ## 5. Model
 
-Shipped: a linear ranker over one per-candidate feature, `pc_wilson`, with a
-split-conformal set. `prediction/model.json` is `kind: linear`,
-`features: ["pc_wilson"]`, `weights: [1.0]`, plus the conformal quantile
-(global 0.2408, empirical coverage 0.904; per-tissue q for the 7 tissues with
->= 20 rows). Serving is strict-cache: it does not fetch or write expression, so
-features come from the pinned snapshot. `train.m3_ranker --features
-pc_rel,pc_rank` reproduces the richer ranker.
+Shipped (2026-11-25, final): a linear ranker over two per-candidate relative
+features, `pc_rel` and `me_rel`, with a split-conformal set.
+`prediction/model.json` is `kind: linear`, `features: ["pc_rel", "me_rel"]`,
+weights 4.95 / 6.81, conformal q = 2.601 with 0.901 empirical coverage on 921
+out-of-fold rows, and per-tissue q for the 13 tissues with >= 20 rows. It is
+trained on the union of both panel families (expression + intensity),
+leave-one-dataset-out, so a dataset's two panels are always held out together.
+Serving is strict-cache: it does not fetch or write expression, and reports
+uncached genes (cache coverage of panel genes: 77.5% expression, 68.7%
+intensity, against a 6.3k-gene cache).
 
 History: the marker-based GaussianNB (0.807 on a reconstructed split) did not
-survive the move to real panels, and the three-feature NB lost to `pc_wilson`
-alone. All numbers below are leave-one-dataset-out on the 2026-11-24 panels
-against snapshot 1762972271 (26.9M expression rows, 6,331 genes, 6,712
-tissue-cell pairs).
+survive the move to real panels, the three-feature NB lost to `pc_wilson`
+alone, and `pc_wilson` alone tied the relative features on the expression family
+(0.586 vs 0.595 ancestor@1). The final model exists because the intensity panel
+family exposes `me` signal that the detection-filtered family hides. All numbers
+below are leave-one-dataset-out against snapshot 1762972271 (26.9M expression
+rows, 6,331 genes, 6,712 tissue-cell pairs).
 
 **Training surface.** 577 rows -> 102 unreachable -> 3 with no eligible
 candidate, 4 with one, 21 without an eligible positive -> 447 scored; 37,407
@@ -177,8 +182,20 @@ p = 0.174, bootstrap CI [−0.007, +0.051]; `pc_rank` alone vs `pc_wilson` p =
 outer fold) picked `{pc_rel, pc_rank}` in 10/12 folds, `{pc_wilson, pc_rank}`
 and `{pc_rank}` once each, and scored 0.584 / 0.794 / 0.640 — **the gain
 disappears under nested selection, so the relative features are directionally
-right but not demonstrably better.** Hence the shipped artifact is the single
-feature.
+right but not demonstrably better on the expression family alone.**
+
+**Final choice (pooled, 2026-11-25).** Union of both families: 1,182 rows, 921
+scored, 76,530 pairs; leave-one-dataset-out. `{pc_rel, me_rel}` scores
+ancestor@1 0.536, @3 0.763, @5 0.836, exact@1 0.590; `pc_wilson` scores 0.517 /
+0.744 / 0.838 / 0.549. Paired: ancestor@1 +74/−56 (p = 0.136), exact@1 +42/−23
+(p = 0.025). Per family the model is 0.588/0.635 vs 0.586/0.626 on expression
+panels (no regression) and 0.487/0.548 vs 0.451/0.477 on intensity panels.
+`{pc_rel, me_rank}` is statistically indistinguishable (0.540 / 0.594, exact@1
+p = 0.010); `me_rel` is chosen because it is continuous (fewer ties) and is the
+feature that carries the intensity signal. `me_rel` weight is larger than
+`pc_rel` (6.81 vs 4.95), consistent with the intensity family. The shipped
+artifact is therefore `{pc_rel, me_rel}`; `pc_wilson` stays the reported
+baseline.
 
 **Aggregation check (why the relative view is plausible).** Magnitude is not
 specificity: across 6,716 (row, gene) instances, ρ(max `pc`,
@@ -191,7 +208,8 @@ built from highly expressed genes are harder (baseline top-1 0.54 / 0.49 / 0.49
 predictor of absolute-scoring success is the share of genes on which the truth
 is the top expresser (ρ = 0.66; the truth is top on only 38.4% of genes).
 
-**Why mean expression does not help (checked 2026-11-25).** CELLxGENE's gene
+**Why mean expression did not help on detection-filtered panels (checked
+2026-11-25).** CELLxGENE's gene
 pages show `me` and `pc` together because for one gene they answer different
 questions (how strongly vs how many). Here they are not independent:
 pair-level ρ(`me`, `pc`) = 0.395, candidate-level ρ(`me_rel`, `pc_rel`) = 0.562,
@@ -377,7 +395,7 @@ only: does the model rank better with more examples per tissue?
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation (done 2026-11-25) | 447 scored rows, 12 LODO folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
 | M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
-| M3 | ranker + artifact + calibration (done 2026-11-25) | relative features + logit evaluated (0.609 anc@1 / 0.653 exact@1, p = 0.174; nested selection 0.584) — not better, so the artifact ships the calibrated `pc_wilson`; serve-time features, weight artifact, and conformal sets implemented and parity-tested |
+| M3 | ranker + artifact + calibration (done 2026-11-25) | shipped `{pc_rel, me_rel}` on the pooled expression+intensity table: ancestor@1 0.536 / exact@1 0.590 vs `pc_wilson` 0.517 / 0.549 (exact@1 p = 0.025); conformal q = 2.601 at 0.901 coverage; serve parity 24/24 rows across both families |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 
