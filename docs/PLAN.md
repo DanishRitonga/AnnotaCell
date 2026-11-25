@@ -208,8 +208,9 @@ ancestor@1: +23/−10, McNemar p = 0.035, bootstrap 95% CI [+0.005, +0.063].
 candidates; `pc_rank` = mean percentile of the candidate's `pc` per gene. Both
 are row-relative transforms of the same `/query` rows, no fitted weights.
 Single-feature: `pc_rel` 0.610/0.650, `pc_rank` 0.600/0.665, `pc_wilson`
-0.592/0.640, `pc_win` 0.516/0.538. The gain is at the top: @3/@5 do not
-improve. Not shippable yet — `prediction/features.py` and `predict` do not
+0.592/0.640, `pc_win` 0.516/0.538. Learned weights per fold: `pc_rel`
++4.08±0.13, `pc_rank` +3.60±0.36 (no intercept; a per-row constant cannot
+change the order). The gain is at the top: @3/@5 do not improve. Not shippable yet — `prediction/features.py` and `predict` do not
 compute the specificity transforms, and the artifact is NB-shaped.
 
 **Why the specificity transforms win (checked 2026-11-25).** Not because
