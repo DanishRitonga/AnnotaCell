@@ -212,6 +212,20 @@ Single-feature: `pc_rel` 0.610/0.650, `pc_rank` 0.600/0.665, `pc_wilson`
 improve. Not shippable yet — `prediction/features.py` and `predict` do not
 compute the specificity transforms, and the artifact is NB-shaped.
 
+**Why the specificity transforms win (checked 2026-11-25).** Not because
+high-reading genes are non-specific: across 6,716 `(row, gene)` instances,
+ρ(max `pc`, `(max−median)/max`) = −0.01, ρ(global max `me`, specificity) =
+−0.07, and both are slightly *negative* for the truth being the top expresser
+(ρ = −0.13 for max `pc`). Restricting the ranking to the panel's more specific
+half leaves top-1 unchanged (0.474 → 0.474); the background half is worse
+(0.425). The mechanism is weight equalisation: absolute `pc` weights each gene
+by its expression magnitude, which carries no specificity, so genes that read
+high everywhere consume the average. Panels built from highly expressed genes
+are harder (baseline top-1 0.54 / 0.49 / 0.49 / 0.38 across `me` quartiles,
+ρ = −0.12, p = 0.009), and the best row-level predictor of absolute-scoring
+success is the share of genes on which the truth is the top expresser
+(ρ = 0.66). The truth is the top expresser on only 38.4% of genes.
+
 **Gene co-occurrence — deferred to M5, not part of M2.** The snapshot supports a gene-gene similarity directly
 (6,286 genes × 6,712 `(tissue, cell)` units; binarize `pc ≥ 0.1` into bitmasks,
 Jaccard in ~8 s). Panel genes are far more co-occurring than random 20-gene
