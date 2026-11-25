@@ -68,7 +68,7 @@ Pipeline per dataset:
    `integrated_snn_res.0.1`, `leiden`, else cell type);
 5. cap at 2,000 cells per cluster;
 6. normalize/log1p, Wilcoxon one-vs-rest; drop the ribosome/mitochondrion
-   blacklist (`space/marker_gene_blacklist.txt`), keep `logfc >= 0.5`,
+   blacklist (`space/marker_gene_blacklist.json`), keep `logfc >= 0.5`,
    `nnz >= min(25, n_cells)`, `pct_group >= 0.1`, `pct_rest <= 0.5`, take the
    top `k` by `logfc`;
 7. map cells to coarse tissues through the ontology (CLO/UBERON ancestor

@@ -72,8 +72,9 @@ verification write through, so "same snapshot" does not mean "same inputs".
 ## Panel selection (ETL-side)
 
 The Space builder now applies the ribosome/mitochondrion blacklist
-(`space/marker_gene_blacklist.txt`, 3,956 Ensembl IDs annotated with GO:0005840
-and GO:0005739) and keeps `logFC >= 0.5`, `nnz >= min(25, n_cells)`,
+(`space/marker_gene_blacklist.json`: 3,956 Ensembl IDs annotated with GO:0005840
+and GO:0005739, 1,998 human and 1,958 mouse, grouped by organism) and keeps
+`logFC >= 0.5`, `nnz >= min(25, n_cells)`,
 `pct_group >= 0.1`, and `pct_rest <= 0.5`, ranked by `logFC`, top `k` per cluster.
 Panels are written per coarse tissue under `panels/{dataset_id}/{tissue_slug}/`,
 because a single dataset can mix tissues and the tissue is a mandatory model

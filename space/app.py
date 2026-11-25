@@ -75,10 +75,13 @@ GROUP_CANDIDATES = [
     "cell_type",
 ]
 
-BLACKLIST_PATH = Path(__file__).with_name("marker_gene_blacklist.txt")
+BLACKLIST_PATH = Path(__file__).with_name("marker_gene_blacklist.json")
 try:
-    MARKER_BLACKLIST = {item for item in BLACKLIST_PATH.read_text().strip().split(",") if item}
-except OSError:
+    _BLACKLIST = json.loads(BLACKLIST_PATH.read_text())
+    MARKER_BLACKLIST = {
+        gene for organism in _BLACKLIST["organisms"].values() for gene in organism["genes"]
+    }
+except (OSError, ValueError, KeyError):
     MARKER_BLACKLIST = set()
 
 _WMG: dict[str, str] | None = None
