@@ -99,3 +99,27 @@ Coverage is complete for 15/22 tissue panels but near-zero for the metatissue
 splits (`nervous system` 1/59, `hindlimb` 11/30, `sensory system` 7/18,
 `omentum` 8/15). Report the dropped fraction per dataset in the run manifest;
 a panel below ~50% coverage is not trainable as-is.
+
+## M2 baseline (implemented)
+
+`train/m2_baseline.py` reads the Hub panels, joins labels to the local `/query`
+cache, builds one `(cluster, candidate)` feature table, and evaluates with
+leave-one-dataset-out. No network beyond the panel download; `--refresh-panels`
+re-fetches it, `--rebuild` rebuilds the pair table.
+
+```bash
+uv run python -m train.m2_baseline --db cellxgene.sqlite
+```
+
+Caches `train/.cache/panels.parquet`, `pairs.parquet`, `m2_results.json`
+(gitignored). Result on the 2026-11-24 panels (398 scored rows, 12 folds):
+
+| scorer | anc@1 | anc@3 | anc@5 | MRR | exact@1 |
+|---|---:|---:|---:|---:|---:|
+| NB `{pc_wilson, me_norm, vote_frac}` | 0.588 | 0.799 | 0.869 | 0.711 | 0.633 |
+| NB `{log(pc), me_norm, vote_frac}` | 0.578 | 0.794 | 0.857 | 0.705 | 0.593 |
+| `pc_wilson` alone | **0.595** | **0.819** | **0.877** | **0.719** | **0.643** |
+
+The model does not beat the single feature: adding `me_norm` or `vote_frac`
+lowers every metric, and training on eligible pairs only does not change it.
+Do not ship this model. M3 must beat 0.595 / 0.643.

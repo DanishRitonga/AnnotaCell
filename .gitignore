@@ -12,3 +12,4 @@ input sample.csv
 inputt.csv
 10-top-cluster.csv
 .logs/
+train/.cache/
