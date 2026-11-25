@@ -205,6 +205,25 @@ against 5.5), and the gain does not concentrate where intensity should matter
 genes filtered on detection (`nnz`, `pct_group`), which biases them toward
 prevalence; an intensity-driven panel would be the fair test of `me`.
 
+**Intensity panels (2026-11-25).** A second panel family is built under
+`panels-intensity/`: same blacklist and marker constraints (`logfc >= 0.5`,
+`pct_rest <= 0.5`) but no detection floor, ranked by mean normalized expression
+among the cluster's expressing cells (`me_pos`; 12 datasets, 0 failures, audit
+clean). It is the fair test of `me`, because `panels/` is detection-filtered and
+therefore prevalence-biased: on skin only 71 of 369 genes are shared between the
+two families (3–6 of 20 per cluster). On intensity panels (605 rows, 474
+scored, 241 leaf truths), exact@1: `me_rank` 0.602, `me_rel` 0.581, `me_norm`
+0.544, `pc_rel` 0.498, `pc_wilson` 0.477. Paired against `pc_wilson`: `me_rank`
++52/−22 (p = 0.001), `me_rel` +45/−20 (p = 0.003), `pc_rel` +17/−12 (p = 0.46).
+Ancestor@1: `pc_rel + me_rel` 0.489 vs 0.451 (+51/−33, p = 0.063); `pc_rel`
+alone 0.447; `me_rel` 0.462. So `me` carries real, independent signal for
+strong-in-few-cells panels, and the earlier null was an artifact of the
+detection filter, not of `me`. Intensity panels are harder overall (ancestor@1
+0.451 vs 0.586 for expression panels), so they are a diagnostic, not the
+shipped panel family. If both families must be supported, ship
+`{pc_rel, me_rel}`: equal to `pc_wilson` on expression panels (0.597 vs 0.586
+ancestor@1, p > 0.1) and materially better on intensity panels.
+
 **Calibration.** Split conformal on the out-of-fold gap between the best wrong
 candidate and the best positive: include leaves within `q` of the top score and
 report their lowest common ancestor. Global `q` at 90% coverage gives 0.904
@@ -220,8 +239,10 @@ Next:
 1. **Calibration data**: per-tissue sets need >= 20 rows per tissue; 11 of 18
    tissues fall back to the global quantile. Grow rows per tissue first.
 2. **Features**: the `pc` family is exhausted (magnitude, Wilson, log, rank,
-   ratio all within noise). The next signal must be a different one
-   (gene-specificity weighting, contamination handling), deferred to M5.
+   ratio all within noise). `me` only helps on intensity panels, so a
+   panel-conditional model (or `{pc_rel, me_rel}` for both families) is the
+   next feature decision; gene-specificity weighting and contamination handling
+   remain deferred to M5.
 3. **Model**: linear only; no capacity without a significant gap.
 
 **Gene co-occurrence — deferred to M5, not part of M2.** The snapshot supports a gene-gene similarity directly

@@ -219,7 +219,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="M2 GaussianNB baseline on the real panels.")
     parser.add_argument("--db", default="cellxgene.sqlite")
     parser.add_argument("--repo", default=REPO)
-    parser.add_argument("--out", default=str(CACHE / "m2_results.json"))
+    parser.add_argument("--out", help="results path (default: the panel's cache)")
     parser.add_argument("--rebuild", action="store_true", help="ignore the cached feature table")
     parser.add_argument("--refresh-panels", action="store_true", help="re-download panels")
     parser.add_argument("--panel", default="expression", choices=sorted(PANEL_ROOTS))
@@ -264,7 +264,8 @@ def main() -> int:
         "pooled": {name: pooled(name) for name in ("model", "log_pc", "pc_wilson")},
         "folds": per_fold,
     }
-    Path(args.out).write_text(json.dumps(results, indent=2) + "\n")
+    out_path = Path(args.out) if args.out else CACHE / f"m2_results{suffix}.json"
+    out_path.write_text(json.dumps(results, indent=2) + "\n")
 
     print(
         f"\nrows {total_rows} unreachable {unreachable} pairs {len(table)} "
@@ -280,7 +281,7 @@ def main() -> int:
             f"{m.get('ancestor_mrr', float('nan')):7.3f}{m.get('ancestor_median_rank', float('nan')):7.1f}"
             f"{m.get('exact_top1', float('nan')):9.3f}"
         )
-    print(f"\nwrote {args.out}")
+    print(f"\nwrote {out_path}")
     return 0
 
 
