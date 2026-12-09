@@ -172,19 +172,27 @@ uv run python -m train.m2_baseline --db cellxgene.sqlite --panel intensity
 | **`{pc_rel, me_rel}` (shipped)** | 0.536 | 0.763 | 0.671 | 0.590 |
 | `pc_wilson` | 0.517 | 0.744 | 0.653 | 0.549 |
 
-Set-shape terms (`*_unif` = `mean/rms` of the per-gene relative profile, 1.0 only
-for a flat profile; `*_weak` = 10th percentile of it) were evaluated exhaustively:
-**all 63** non-empty subsets of `{pc,me} × {rel,unif,weak}`. The top arms sit
-within 0.007 exact@1 of each other and 52/63 beat `pc_wilson`, so which one "wins"
-is selection. Nested selection over all 63 arms — arm chosen inside each outer
-fold on an inner held-out dataset — gives ancestor@1 0.508 / exact@1 0.542 versus
-0.517 / 0.549 for `pc_wilson` (paired p = 0.61 / 0.85), and the folds pick 11
-different arms across 12 folds.
+Set-shape terms (`*_unif` = `mean/rms` of the per-gene relative profile, 1.0
+only for a flat profile; `*_weak` = 10th percentile of it) were searched
+exhaustively, twice:
 
-Conclusion: at 921 scored rows the feature search cannot be resolved, so the
-shipped artifact is the a-priori-motivated two-feature arm. Shape features remain
-implemented and selectable with `--features`. Do not re-run arm selection until
-there are materially more rows per tissue.
+- **63 arms** — all non-empty subsets of `{pc,me} × {rel,unif,weak}`. Best
+  exact@1 0.620 (`pc_rel+me_weak`), 52/63 above baseline. Nested selection over
+  all 63: ancestor@1 0.508 / exact@1 0.542 vs 0.517 / 0.549 (p = 0.61 / 0.85).
+- **298 arms** — all size-1..3 subsets of 12 features (`pc_wilson`, `pc_rel`,
+  `pc_rank`, `pc_unif`, `pc_weak`, `me_norm`, `me_rel`, `me_rank`, `me_unif`,
+  `me_weak`, `vote_frac`, `log_pc`). Best single arm
+  `pc_wilson+pc_unif+me_weak`: ancestor@1 0.572 / exact@1 0.633; 251/298 above
+  baseline. Nested selection over all 298: 0.516 / 0.577 vs 0.517 / 0.549
+  (p = 1.00 / 0.124), with 12 different arms chosen in 12 folds.
+
+The best-arm figures are conditional on the arm having been picked after seeing
+the scores. The nested figures are the honest estimate of the *selection
+procedure*, and they tie the baseline. **Conclusion: at 921 scored rows the
+search is noise-dominated**; the shipped artifact is the a-priori two-feature
+arm. Shape and extended features remain implemented and selectable via
+`--features`. Do not re-run arm selection until there are materially more rows
+per tissue.
 
 ## Serve artifact
 

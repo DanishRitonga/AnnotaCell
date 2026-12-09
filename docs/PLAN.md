@@ -197,34 +197,36 @@ feature that carries the intensity signal. `me_rel` weight is larger than
 artifact was `{pc_rel, me_rel}` for one revision; `pc_wilson` stays the
 reported baseline.
 
-**Set-shape features — exhaustive search, and the correction (2026-12-09).**
-Two shape terms on the same per-gene profile `v_g = pc_g / max_c pc_g`
-(identical construction on `me`): `*_unif` = `mean(v) / rms(v)` ∈ [0, 1], 1.0
-only for a flat profile; `*_weak` = the 10th percentile of `v`, the weakest-link
-view.
+**Feature search — exhaustive, and the correction (2026-12-09).** Two shape
+terms on the per-gene profile `v_g = pc_g / max_c pc_g` (same on `me`):
+`*_unif` = `mean(v)/rms(v)` ∈ [0,1], 1.0 only for a flat profile; `*_weak` =
+10th percentile of `v`.
 
-All **63** non-empty subsets of `{pc,me} × {rel,unif,weak}` were evaluated on the
-pooled table. The best arms cluster within noise (exact@1 0.613–0.620):
-`pc+meW` 0.558/0.620, `pc+pcU+meW` 0.561/0.620, `pc+meU+meW` 0.558/0.620,
-`pc+pcU+meU+meW` 0.558/0.618, then `pc+me+meU+meW` (the arm first shipped)
-0.552/0.613. 52 of 63 arms beat `pc_wilson` (0.517/0.549). With this many arms,
-arm choice is selection, not evidence.
+*Grid 1 — all 63 non-empty subsets of `{pc,me} × {rel,unif,weak}`.* Best arms
+cluster within noise: `pc+meW` 0.558/0.620, `pc+pcU+meW` 0.561/0.620,
+`pc+meU+meW` 0.558/0.620, `pc+pcU+meU+meW` 0.558/0.618, `pc+me+meU+meW` (the
+arm first shipped) 0.552/0.613; 52/63 beat `pc_wilson` (0.517/0.549). Nested
+selection over all 63 (arm chosen inside each outer fold on an inner held-out
+dataset): ancestor@1 0.508, exact@1 0.542 vs 0.517 / 0.549 (paired p = 0.61 /
+0.85) — a tie, 11 different arms in 12 folds.
 
-**Nested selection over all 63 arms** (arm chosen inside each outer fold on an
-inner held-out dataset): ancestor@1 0.508, exact@1 0.542 versus `pc_wilson`
-0.517 / 0.549 — a tie, marginally below baseline (paired p = 0.61 / 0.85). The
-folds chose 11 different arms across 12 folds. An earlier "nested = 0.550/0.611"
-figure was computed over a 7-arm shortlist assembled after seeing the scores;
-that is selection leakage and it is withdrawn.
+*Grid 2 — all 298 subsets of size 1–3 over 12 features* (`pc_wilson`, `pc_rel`,
+`pc_rank`, `pc_unif`, `pc_weak`, `me_norm`, `me_rel`, `me_rank`, `me_unif`,
+`me_weak`, `vote_frac`, `log_pc`). Best single arm `pc_wilson+pc_unif+me_weak`
+LODO 0.572 ancestor@1 / 0.633 exact@1, then `pc_wilson+pc_rank+me_weak`
+0.568/0.626 and `pc_rel+pc_weak`-family arms around 0.62; 251/298 beat baseline.
+But that 0.572 is the score of an arm picked after seeing all 298. Nested
+selection over all 298: ancestor@1 0.516, exact@1 0.577 vs 0.517 / 0.549
+(paired p = 1.00 / 0.124), and all 12 folds chose a different arm. The
+exact@1 difference is directionally positive but not significant.
 
-**Conclusion: at 921 scored rows, feature selection among these arms is not
-supportable.** Any single arm's edge is conditional on having chosen it. The
-shipped model is therefore the a-priori-motivated two-feature arm
-`{pc_rel, me_rel}` (0.536/0.590, exact@1 p = 0.025 vs baseline), not the
-7th-ranked shape arm. Shape features stay implemented and available
-(`--features`), and the exhaustive grid stands as the evidence that further
-feature search here cannot resolve. Unlock it only with more rows per tissue
-(M2b).
+**Conclusion: at 921 scored rows the search is noise-dominated.** No arm is
+supported beyond the baseline or beyond a-priori reasoning, so the shipped model
+is the a-priori two-feature arm `{pc_rel, me_rel}` (0.536/0.590, exact@1 p =
+0.025 vs baseline). The full grids stand as the evidence; do not re-run arm
+selection until there are materially more rows per tissue (M2b). The best-arm
+numbers (0.572/0.633) are recorded only as an upper bound conditional on
+selection, not as a result.
 
 **Model zoo (2026-11-25, pooled table).** Pairwise logistic (Bradley–Terry)
 on the same two features: ancestor@1 0.536, exact@1 0.575 — identical top-1 to
@@ -451,7 +453,7 @@ only: does the model rank better with more examples per tissue?
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation (done 2026-11-25) | 447 scored rows, 12 LODO folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
 | M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
-| M3 | ranker + artifact + calibration (done 2026-12-09) | shipped `{pc_rel, me_rel}`: ancestor@1 0.536 / exact@1 0.590 vs `pc_wilson` 0.517 / 0.549 (exact@1 p = 0.025). Exhaustive 63-arm search: best arms 0.613–0.620 but nested selection ties the baseline (0.508 / 0.542, p = 0.61/0.85), so richer arms are not supported. Conformal + serve parity done |
+| M3 | ranker + artifact + calibration (done 2026-12-09) | shipped `{pc_rel, me_rel}`: ancestor@1 0.536 / exact@1 0.590 vs `pc_wilson` 0.517 / 0.549 (exact@1 p = 0.025). Exhaustive search: 63 shape arms best 0.613–0.620 (nested 0.508/0.542), 298-arm wide grid best 0.572/0.633 (nested 0.516/0.577, p = 1.00/0.124) — search is noise-dominated at 921 rows, so the a-priori arm ships. Conformal + serve parity done |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 
