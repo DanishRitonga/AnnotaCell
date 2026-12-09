@@ -186,6 +186,11 @@ exhaustively, twice:
   baseline. Nested selection over all 298: 0.516 / 0.577 vs 0.517 / 0.549
   (p = 1.00 / 0.124), with 12 different arms chosen in 12 folds.
 
+Reproduce and inspect: `train/feature_search.py --grid {63,298} [--nested]`
+writes `train/results/feature_search_{63,298}.csv` (one row per arm) and
+`train/results/nested_selection.json` (nested summary + per-fold choices). Both
+are tracked.
+
 The best-arm figures are conditional on the arm having been picked after seeing
 the scores. The nested figures are the honest estimate of the *selection
 procedure*, and they tie the baseline. **Conclusion: at 921 scored rows the

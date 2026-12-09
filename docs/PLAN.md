@@ -228,6 +228,13 @@ selection until there are materially more rows per tissue (M2b). The best-arm
 numbers (0.572/0.633) are recorded only as an upper bound conditional on
 selection, not as a result.
 
+Recorded artifacts: `train/feature_search.py` reproduces both grids and the
+nested runs; every arm's metrics are in `train/results/feature_search_63.csv`
+and `feature_search_298.csv` (features, n, anc@1, anc@3, MRR, exact@1,
+whether any fitted weight is negative, worst per-fold weight sd);
+`train/results/nested_selection.json` holds both nested summaries, the per-fold
+arm choices, and the paired counts.
+
 **Model zoo (2026-11-25, pooled table).** Pairwise logistic (Bradley–Terry)
 on the same two features: ancestor@1 0.536, exact@1 0.575 — identical top-1 to
 the listwise logit (p = 1.00) and worse exact@1 (p = 0.30). Its fitted weights

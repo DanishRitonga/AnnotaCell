@@ -1,0 +1,171 @@
+{
+  "provenance": "2026-12-09, pooled expression+intensity tables, leave-one-dataset-out; values transcribed from the runs, see train/feature_search.py to reproduce",
+  "grids": {
+    "63": {
+      "arms": 63,
+      "selected": {
+        "ancestor_top1": 0.508,
+        "ancestor_top3": 0.721,
+        "ancestor_mrr": 0.643,
+        "exact_top1": 0.542
+      },
+      "baseline": {
+        "ancestor_top1": 0.517,
+        "ancestor_top3": 0.744,
+        "ancestor_mrr": 0.653,
+        "exact_top1": 0.549
+      },
+      "paired": {
+        "anc": {
+          "selected": 0.508,
+          "baseline": 0.517,
+          "up": 90,
+          "down": 98,
+          "p": 0.61
+        },
+        "exact": {
+          "selected": 0.542,
+          "baseline": 0.549,
+          "up": 54,
+          "down": 57,
+          "p": 0.85
+        }
+      },
+      "choices": [
+        [
+          "pc_rel",
+          "me_weak"
+        ],
+        [
+          "pc_rel",
+          "me_weak"
+        ],
+        [
+          "me_rel"
+        ],
+        [
+          "me_rel",
+          "pc_unif",
+          "me_weak"
+        ],
+        [
+          "pc_rel",
+          "me_rel",
+          "me_unif"
+        ],
+        [
+          "me_weak"
+        ],
+        [
+          "pc_unif"
+        ],
+        [
+          "pc_unif",
+          "me_weak"
+        ],
+        [
+          "pc_weak",
+          "me_weak"
+        ],
+        [
+          "me_rel",
+          "me_unif"
+        ],
+        [
+          "pc_rel",
+          "me_rel",
+          "pc_weak",
+          "me_weak"
+        ],
+        [
+          "me_rel",
+          "me_weak"
+        ]
+      ]
+    },
+    "298": {
+      "arms": 298,
+      "selected": {
+        "ancestor_top1": 0.516,
+        "ancestor_top3": 0.745,
+        "ancestor_mrr": 0.649,
+        "exact_top1": 0.577
+      },
+      "baseline": {
+        "ancestor_top1": 0.517,
+        "ancestor_top3": 0.744,
+        "ancestor_mrr": 0.653,
+        "exact_top1": 0.549
+      },
+      "paired": {
+        "anc": {
+          "selected": 0.516,
+          "baseline": 0.517,
+          "up": 68,
+          "down": 69,
+          "p": 1.0
+        },
+        "exact": {
+          "selected": 0.577,
+          "baseline": 0.549,
+          "up": 37,
+          "down": 24,
+          "p": 0.124
+        }
+      },
+      "choices": [
+        [
+          "pc_weak",
+          "me_weak",
+          "vote_frac"
+        ],
+        [
+          "me_norm"
+        ],
+        [
+          "pc_unif",
+          "me_norm",
+          "me_weak"
+        ],
+        [
+          "pc_rank",
+          "me_norm",
+          "me_rel"
+        ],
+        [
+          "pc_unif",
+          "me_rel",
+          "vote_frac"
+        ],
+        [
+          "pc_wilson"
+        ],
+        [
+          "pc_weak",
+          "vote_frac"
+        ],
+        [
+          "pc_unif",
+          "me_weak"
+        ],
+        [
+          "pc_wilson",
+          "pc_rank"
+        ],
+        [
+          "me_rank"
+        ],
+        [
+          "me_rank",
+          "me_unif",
+          "vote_frac"
+        ],
+        [
+          "pc_rank",
+          "me_rel",
+          "vote_frac"
+        ]
+      ]
+    }
+  }
+}
