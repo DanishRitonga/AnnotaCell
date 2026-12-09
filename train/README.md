@@ -164,34 +164,31 @@ detection-filtered family hides, so the final model pools both tables
 uv run python -m train.m2_baseline --db cellxgene.sqlite --panel intensity
 ```
 
-| arm (pooled, 1,182 rows / 921 scored) | anc@1 | anc@3 | anc@5 | MRR | exact@1 |
-|---|---:|---:|---:|---:|---:|
-| `{pc_rel, me_rel, me_unif, me_weak}` | **0.552** | **0.765** | 0.838 | **0.680** | **0.613** |
-| `{pc_rel, me_rel, me_unif}` | 0.543 | 0.767 | 0.839 | 0.675 | 0.605 |
-| `{pc_rel, me_rel}` | 0.536 | 0.763 | 0.836 | 0.671 | 0.590 |
-| `pc_wilson` | 0.517 | 0.744 | 0.838 | 0.653 | 0.549 |
+| arm (pooled, 1,182 rows / 921 scored) | anc@1 | anc@3 | MRR | exact@1 |
+|---|---:|---:|---:|---:|
+| `pc_rel+me_weak` (best of 63) | 0.558 | 0.758 | 0.683 | 0.620 |
+| `pc_rel+pc_unif+me_weak` | 0.561 | 0.763 | 0.685 | 0.620 |
+| `pc_rel+me_rel+me_unif+me_weak` | 0.552 | 0.765 | 0.680 | 0.613 |
+| **`{pc_rel, me_rel}` (shipped)** | 0.536 | 0.763 | 0.671 | 0.590 |
+| `pc_wilson` | 0.517 | 0.744 | 0.653 | 0.549 |
 
-The set-shape terms `me_unif` (`mean/rms` of the per-gene profile, 1.0 for a
-flat profile) and `me_weak` (10th percentile of that profile) lift both
-families: expression 0.597/0.644 and intensity 0.508/0.585 ancestor@1/exact@1,
-vs 0.586/0.626 and 0.451/0.477 for `pc_wilson`. Paired against the two-feature
-arm: +23/−9 ancestor@1 (p = 0.020), +14/−3 exact@1 (p = 0.013). Nested
-selection over seven arms scores 0.550/0.611. The 6-feature arm adds nothing and
-is unstable (`me_unif` sd 2.4, `pc_weak` −1.2), so the 4-feature all-positive
-arm ships.
+Set-shape terms (`*_unif` = `mean/rms` of the per-gene relative profile, 1.0 only
+for a flat profile; `*_weak` = 10th percentile of it) were evaluated exhaustively:
+**all 63** non-empty subsets of `{pc,me} × {rel,unif,weak}`. The top arms sit
+within 0.007 exact@1 of each other and 52/63 beat `pc_wilson`, so which one "wins"
+is selection. Nested selection over all 63 arms — arm chosen inside each outer
+fold on an inner held-out dataset — gives ancestor@1 0.508 / exact@1 0.542 versus
+0.517 / 0.549 for `pc_wilson` (paired p = 0.61 / 0.85), and the folds pick 11
+different arms across 12 folds.
 
-Paired vs `pc_wilson`: ancestor@1 +74/−56 (p = 0.136), exact@1 +42/−23
-(p = 0.025). Per family, `{pc_rel, me_rel}` is 0.588/0.635 vs 0.586/0.626 on
-expression panels and 0.487/0.548 vs 0.451/0.477 on intensity panels.
-`{pc_rel, me_rank}` is indistinguishable; `me_rel` is chosen for continuity.
-The artifact is written by `write_artifact`: weights 4.97 (`pc_rel`), 4.88
-(`me_rel`), 8.15 (`me_unif`), 1.79 (`me_weak`); conformal q = 2.703 at 0.901
-coverage.
+Conclusion: at 921 scored rows the feature search cannot be resolved, so the
+shipped artifact is the a-priori-motivated two-feature arm. Shape features remain
+implemented and selectable with `--features`. Do not re-run arm selection until
+there are materially more rows per tissue.
 
 ## Serve artifact
 
-`prediction/model.json` holds the final
-`{pc_rel, me_rel, me_unif, me_weak}` ranker (format
+`prediction/model.json` holds the final `{pc_rel, me_rel}` ranker (format
 `version 2, kind: linear`): `features`, `weights` (no intercept), the snapshot,
 the training table provenance, the leave-one-dataset-out evaluation, and the
 conformal calibration (`global_q`, plus per-tissue `q` for tissues with >= 20
