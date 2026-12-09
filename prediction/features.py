@@ -116,6 +116,10 @@ class CellFeature:
     pc_rank: float = 0.0
     me_rel: float = 0.0
     me_rank: float = 0.0
+    pc_unif: float = 0.0
+    me_unif: float = 0.0
+    pc_weak: float = 0.0
+    me_weak: float = 0.0
 
 
 def _relative_stats(values_by_gene: dict[str, dict[str, float]]):
@@ -159,6 +163,29 @@ def _relative_means(cell: str, gene_values: dict[str, dict[str, float]],
     return rel_sum / used, rank_sum / used
 
 
+def _set_shape(cell: str, gene_values: dict[str, dict[str, float]], maxima: dict[str, float]):
+    """Cosine of the candidate's per-gene relative profile against the flat profile.
+
+    ``mean / rms`` lies in [0, 1] and equals 1 only when the candidate sits at the
+    same relative level for every panel gene, so it separates "uniformly near the
+    top" from "top on one gene, mediocre elsewhere". ``weak`` is the 10th
+    percentile of the same profile: the weakest-link view of the panel.
+    """
+    values = [
+        cells[cell] / maxima[gene]
+        for gene, cells in gene_values.items()
+        if cell in cells and maxima.get(gene)
+    ]
+    if not values:
+        return 0.0, 0.0
+    level = sum(values) / len(values)
+    rms = (sum(value * value for value in values) / len(values)) ** 0.5
+    uniform = level / rms if rms > 0 else 0.0
+    ordered = sorted(values)
+    index = max(0, int(round(0.1 * (len(ordered) - 1))))
+    return uniform, ordered[index]
+
+
 def score_rows(rows, genes, gmax) -> dict[str, CellFeature]:
     """Aggregate ``(gene, cell, me, n, pc)`` rows into one feature vector per cell type.
 
@@ -198,6 +225,8 @@ def score_rows(rows, genes, gmax) -> dict[str, CellFeature]:
     for cell, (pw, mn, votes, count) in sums.items():
         pc_rel, pc_rank_value = _relative_means(cell, gene_pc, pc_max, pc_rank)
         me_rel, me_rank_value = _relative_means(cell, gene_me, me_max, me_rank)
+        pc_unif, pc_weak = _set_shape(cell, gene_pc, pc_max)
+        me_unif, me_weak = _set_shape(cell, gene_me, me_max)
         features[cell] = CellFeature(
             cell_id=cell,
             pc_wilson=pw / count,
@@ -208,6 +237,10 @@ def score_rows(rows, genes, gmax) -> dict[str, CellFeature]:
             pc_rank=pc_rank_value,
             me_rel=me_rel,
             me_rank=me_rank_value,
+            pc_unif=pc_unif,
+            me_unif=me_unif,
+            pc_weak=pc_weak,
+            me_weak=me_weak,
         )
     return features
 

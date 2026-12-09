@@ -166,20 +166,32 @@ uv run python -m train.m2_baseline --db cellxgene.sqlite --panel intensity
 
 | arm (pooled, 1,182 rows / 921 scored) | anc@1 | anc@3 | anc@5 | MRR | exact@1 |
 |---|---:|---:|---:|---:|---:|
-| `{pc_rel, me_rel}` | **0.536** | **0.763** | 0.836 | **0.671** | **0.590** |
-| `{pc_rel, me_rank}` | 0.540 | 0.765 | 0.837 | 0.671 | 0.594 |
-| `pc_wilson` | 0.517 | 0.744 | **0.838** | 0.653 | 0.549 |
+| `{pc_rel, me_rel, me_unif, me_weak}` | **0.552** | **0.765** | 0.838 | **0.680** | **0.613** |
+| `{pc_rel, me_rel, me_unif}` | 0.543 | 0.767 | 0.839 | 0.675 | 0.605 |
+| `{pc_rel, me_rel}` | 0.536 | 0.763 | 0.836 | 0.671 | 0.590 |
+| `pc_wilson` | 0.517 | 0.744 | 0.838 | 0.653 | 0.549 |
+
+The set-shape terms `me_unif` (`mean/rms` of the per-gene profile, 1.0 for a
+flat profile) and `me_weak` (10th percentile of that profile) lift both
+families: expression 0.597/0.644 and intensity 0.508/0.585 ancestor@1/exact@1,
+vs 0.586/0.626 and 0.451/0.477 for `pc_wilson`. Paired against the two-feature
+arm: +23/−9 ancestor@1 (p = 0.020), +14/−3 exact@1 (p = 0.013). Nested
+selection over seven arms scores 0.550/0.611. The 6-feature arm adds nothing and
+is unstable (`me_unif` sd 2.4, `pc_weak` −1.2), so the 4-feature all-positive
+arm ships.
 
 Paired vs `pc_wilson`: ancestor@1 +74/−56 (p = 0.136), exact@1 +42/−23
 (p = 0.025). Per family, `{pc_rel, me_rel}` is 0.588/0.635 vs 0.586/0.626 on
 expression panels and 0.487/0.548 vs 0.451/0.477 on intensity panels.
 `{pc_rel, me_rank}` is indistinguishable; `me_rel` is chosen for continuity.
-The artifact is written by the same `write_artifact` path: fitted weights
-4.95 (`pc_rel`) and 6.81 (`me_rel`), conformal q = 2.601 at 0.901 coverage.
+The artifact is written by `write_artifact`: weights 4.97 (`pc_rel`), 4.88
+(`me_rel`), 8.15 (`me_unif`), 1.79 (`me_weak`); conformal q = 2.703 at 0.901
+coverage.
 
 ## Serve artifact
 
-`prediction/model.json` holds the final `{pc_rel, me_rel}` ranker (format
+`prediction/model.json` holds the final
+`{pc_rel, me_rel, me_unif, me_weak}` ranker (format
 `version 2, kind: linear`): `features`, `weights` (no intercept), the snapshot,
 the training table provenance, the leave-one-dataset-out evaluation, and the
 conformal calibration (`global_q`, plus per-tissue `q` for tissues with >= 20
