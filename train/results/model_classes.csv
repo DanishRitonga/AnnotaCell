@@ -1,0 +1,14 @@
+model,family,anc1,anc3,mrr,exact1,note
+MLP 2x16 balanced,neural,0.553,0.763,0.681,0.6,positive oversample 30x
+logit quadratic (5 feats),linear+expanded,0.552,0.768,0.681,0.603,"pc,me,pc^2,me^2,pc*me -> SHIPPED"
+MLP 1x16 balanced,neural,0.541,0.769,0.675,0.59,positive oversample 30x
+logit pairwise,linear,0.54,0.765,0.672,0.598,Bradley-Terry
+logistic pointwise,linear,0.537,0.765,0.672,0.59,sklearn LogisticRegression
+logit linear (2 feats),linear,0.536,0.763,0.671,0.59,shipped before 2026-12-10
+HistGBM balanced,trees,0.535,0.759,0.674,0.581,class_weight=balanced
+GaussianNB,generative,0.534,0.758,0.667,0.587,sklearn GaussianNB
+HistGBM,trees,0.53,0.761,0.669,0.572,default
+pc_wilson baseline,none,0.517,0.744,0.653,0.549,"single feature, no fit"
+RandomForest,trees,0.488,0.724,0.628,0.501,default
+kNN k=25,instance,0.466,0.691,0.62,0.512,default
+MLP 1x16 unbalanced,neural,0.007,0.025,0.054,0.0,"default, collapsed to majority class"

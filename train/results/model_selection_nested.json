@@ -1,0 +1,91 @@
+{
+  "provenance": "2026-12-10, pooled expression+intensity tables, LODO by dataset; inner selection on a held-out dataset",
+  "baseline": {
+    "ancestor_top1": 0.517,
+    "ancestor_top3": 0.744,
+    "ancestor_mrr": 0.653,
+    "exact_top1": 0.549
+  },
+  "runs": {
+    "9_classes": {
+      "ancestor_top1": 0.535,
+      "ancestor_top3": 0.75,
+      "ancestor_mrr": 0.666,
+      "exact_top1": 0.577,
+      "paired_baseline": {
+        "anc": {
+          "up": 89,
+          "down": 72,
+          "p": 0.207
+        },
+        "exact": {
+          "up": 48,
+          "down": 35,
+          "p": 0.187
+        }
+      },
+      "choices": {
+        "logit quadratic": 4,
+        "RandomForest": 2,
+        "MLP 2x16 balanced": 2,
+        "logit linear": 2,
+        "logistic pointwise": 1,
+        "GaussianNB": 1
+      }
+    },
+    "8_classes_early": {
+      "ancestor_top1": 0.523,
+      "ancestor_top3": 0.757,
+      "ancestor_mrr": 0.66,
+      "exact_top1": 0.553,
+      "paired_baseline": {
+        "anc": {
+          "up": 72,
+          "down": 66,
+          "p": 0.671
+        },
+        "exact": {
+          "up": 36,
+          "down": 34,
+          "p": 0.905
+        }
+      },
+      "choices": {
+        "logit listwise": 4,
+        "RandomForest": 3,
+        "GaussianNB": 2,
+        "HistGBM": 1,
+        "logistic pointwise": 1,
+        "logit pairwise": 1
+      }
+    },
+    "2_classes_linear_vs_quadratic": {
+      "ancestor_top1": 0.547,
+      "ancestor_top3": 0.764,
+      "ancestor_mrr": 0.678,
+      "exact_top1": 0.592,
+      "fixed_linear": {
+        "ancestor_top1": 0.536,
+        "ancestor_top3": 0.763,
+        "ancestor_mrr": 0.671,
+        "exact_top1": 0.59
+      },
+      "paired_fixed_linear": {
+        "anc": {
+          "up": 23,
+          "down": 13,
+          "p": 0.132
+        },
+        "exact": {
+          "up": 10,
+          "down": 9,
+          "p": 1.0
+        }
+      },
+      "choices": {
+        "quadratic": 7,
+        "linear": 5
+      }
+    }
+  }
+}

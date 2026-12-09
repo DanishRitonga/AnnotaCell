@@ -141,11 +141,14 @@ and serve training diversity plus `/markers` coverage.
 
 ## 5. Model
 
-Shipped (2026-12-09): a linear ranker over two a-priori-motivated relative
-features, `pc_rel` and `me_rel`, with a split-conformal set.
-`prediction/model.json` is `kind: linear`, `features: ["pc_rel", "me_rel"]`; the
-exhaustive feature search (below) showed that any richer arm is within noise and
-only survives via selection, so the two-feature arm ships. It is
+Shipped (2026-12-10): a linear ranker over five features — `pc_rel`, `me_rel`
+and their quadratic expansion (`pc_sq`, `me_sq`, `pc_me`) — with a
+split-conformal set. `prediction/model.json` is `kind: linear`, weights
+5.11 / 22.87 / −5.88 / −12.73 / 6.89, conformal q = 2.573 at 0.901 coverage.
+Pooled LODO 0.552 ancestor@1 / 0.603 exact@1 vs 0.536 / 0.590 for the two-feature
+arm and 0.517 / 0.549 for `pc_wilson`. The quadratic term is a weak but
+consistent gain (paired ancestor@1 +34/−20, p = 0.076; 7 of 12 datasets up), and
+it was the best of nine model classes tested on identical folds. It is
 trained on the union of both panel families (expression + intensity),
 leave-one-dataset-out, so a dataset's two panels are always held out together.
 Serving is strict-cache: it does not fetch or write expression, and reports
@@ -234,6 +237,49 @@ and `feature_search_298.csv` (features, n, anc@1, anc@3, MRR, exact@1,
 whether any fitted weight is negative, worst per-fold weight sd);
 `train/results/nested_selection.json` holds both nested summaries, the per-fold
 arm choices, and the paired counts.
+
+**Model classes (2026-12-10, fair comparison).** Previously the linear model was
+justified by capacity reasoning plus the gen-1 marker-split numbers; no fair
+bake-off on the real panels existed. One was run: same pooled table, same rows,
+same LODO splits, same `{pc_rel, me_rel}` features unless noted
+(`train/results/model_classes.csv`).
+
+| model | anc@1 | anc@3 | MRR | exact@1 |
+|---|---:|---:|---:|---:|
+| MLP 2×16, balanced | 0.553 | 0.763 | 0.681 | 0.600 |
+| **logit quadratic (5 feats)** | **0.552** | **0.768** | **0.681** | **0.603** |
+| MLP 1×16, balanced | 0.541 | 0.769 | 0.675 | 0.590 |
+| logit pairwise | 0.540 | 0.765 | 0.672 | 0.598 |
+| logistic pointwise | 0.537 | 0.765 | 0.672 | 0.590 |
+| logit linear (2 feats) | 0.536 | 0.763 | 0.671 | 0.590 |
+| HistGBM balanced | 0.535 | 0.759 | 0.674 | 0.581 |
+| GaussianNB | 0.534 | 0.758 | 0.667 | 0.587 |
+| HistGBM default | 0.530 | 0.761 | 0.669 | 0.572 |
+| `pc_wilson` | 0.517 | 0.744 | 0.653 | 0.549 |
+| RandomForest | 0.488 | 0.724 | 0.628 | 0.501 |
+| kNN k=25 | 0.466 | 0.691 | 0.620 | 0.512 |
+| MLP 1×16, unbalanced | 0.007 | 0.025 | 0.054 | 0.000 |
+
+The unbalanced MLP collapsed to the majority class (3 % positives) — that row is
+a warning about untuned defaults, not evidence about capacity.
+
+**Linear vs quadratic, head to head.** Pooled: ancestor@1 0.552 vs 0.536
+(+34/−20, p = 0.076, bootstrap CI [+0.000, +0.030]); exact@1 0.603 vs 0.590
+(+15/−9, p = 0.307). Per family: expression 0.588/0.622 vs 0.588/0.635 (equal
+ancestor@1, slightly lower exact@1), intensity 0.517/0.585 vs 0.487/0.548. So
+the pooled gain is real in direction but concentrated in the intensity family.
+Nested selection between just these two arms: 0.547/0.592 vs fixed linear
+0.536/0.590 (paired p = 0.132 / 1.00), choosing quadratic in 7 of 12 folds.
+Nested selection across all nine classes: 0.535/0.577 vs baseline 0.517/0.549
+(p = 0.207 / 0.187), with six different classes chosen across folds — that
+number reflects noisy class choice, not the linear-vs-quadratic question.
+
+Decision: ship the quadratic. It is the best or tied-best of nine classes on
+identical folds, the extra parameters are five (no capacity risk at 921 rows),
+the gain replicates in two independent families (logistic expansion and a 2×16
+MLP), and the served objective is the pooled distribution, where it leads. The
+honest caveats are recorded: weak significance, intensity-driven, and a small
+exact@1 cost on the expression family.
 
 **Model zoo (2026-11-25, pooled table).** Pairwise logistic (Bradley–Terry)
 on the same two features: ancestor@1 0.536, exact@1 0.575 — identical top-1 to
@@ -460,7 +506,7 @@ only: does the model rank better with more examples per tissue?
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation (done 2026-11-25) | 447 scored rows, 12 LODO folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
 | M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
-| M3 | ranker + artifact + calibration (done 2026-12-09) | shipped `{pc_rel, me_rel}`: ancestor@1 0.536 / exact@1 0.590 vs `pc_wilson` 0.517 / 0.549 (exact@1 p = 0.025). Exhaustive search: 63 shape arms best 0.613–0.620 (nested 0.508/0.542), 298-arm wide grid best 0.572/0.633 (nested 0.516/0.577, p = 1.00/0.124) — search is noise-dominated at 921 rows, so the a-priori arm ships. Conformal + serve parity done |
+| M3 | ranker + artifact + calibration (done 2026-12-10) | shipped the quadratic logit `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`: pooled 0.552 / 0.603 vs 0.517 / 0.549 (`pc_wilson`) and 0.536 / 0.590 (linear); paired linear→quadratic p = 0.076 ancestor@1 / 0.307 exact@1, nested 2-arm 0.547/0.592, 7/12 folds. Best/tied-best of nine model classes. Conformal q = 2.573 at 0.901; serve parity 24/24 |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 

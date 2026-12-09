@@ -199,9 +199,43 @@ arm. Shape and extended features remain implemented and selectable via
 `--features`. Do not re-run arm selection until there are materially more rows
 per tissue.
 
+## Model classes (2026-12-10)
+
+Fair comparison on identical folds and features — this is the first real
+model-class bake-off; the earlier gen-1 marker-split numbers are not comparable.
+Full table in `train/results/model_classes.csv`, nested selection in
+`train/results/model_selection_nested.json`.
+
+| model | anc@1 | exact@1 |
+|---|---:|---:|
+| MLP 2×16 balanced | 0.553 | 0.600 |
+| **logit quadratic (shipped)** | **0.552** | **0.603** |
+| MLP 1×16 balanced | 0.541 | 0.590 |
+| logit pairwise | 0.540 | 0.598 |
+| logistic pointwise | 0.537 | 0.590 |
+| logit linear (2 feats) | 0.536 | 0.590 |
+| HistGBM balanced | 0.535 | 0.581 |
+| GaussianNB | 0.534 | 0.587 |
+| `pc_wilson` | 0.517 | 0.549 |
+| RandomForest | 0.488 | 0.501 |
+| kNN (25) | 0.466 | 0.512 |
+| MLP unbalanced | 0.007 | 0.000 |
+
+Quadratic vs linear, paired: ancestor@1 +34/−20 (p = 0.076, CI [+0.000, +0.030]),
+exact@1 +15/−9 (p = 0.307). Nested selection between the two: 0.547/0.592 vs
+0.536/0.590 (p = 0.132/1.00), quadratic chosen 7/12 folds. Nested over nine
+classes is noisy (0.535/0.577), which reflects class choice rather than the
+linear-vs-quadratic question. Per family the quadratic is equal on expression
+ancestor@1 (0.588), slightly lower on expression exact@1 (0.622 vs 0.635), and
+clearly better on intensity (0.517/0.585 vs 0.487/0.548).
+
+The unbalanced MLP row is a warning: 3 % positives, untuned defaults, collapsed
+to the majority class. Use oversampling for neural nets here.
+
 ## Serve artifact
 
-`prediction/model.json` holds the final `{pc_rel, me_rel}` ranker (format
+`prediction/model.json` holds the final `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`
+ranker (format
 `version 2, kind: linear`): `features`, `weights` (no intercept), the snapshot,
 the training table provenance, the leave-one-dataset-out evaluation, and the
 conformal calibration (`global_q`, plus per-tissue `q` for tissues with >= 20

@@ -151,6 +151,9 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
                     "me_unif": feature.me_unif,
                     "pc_weak": feature.pc_weak,
                     "me_weak": feature.me_weak,
+                    "pc_sq": feature.pc_sq,
+                    "me_sq": feature.me_sq,
+                    "pc_me": feature.pc_me,
                     "n_present": feature.n_present,
                     "y": int(cell in positives),
                 }

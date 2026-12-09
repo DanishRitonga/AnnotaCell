@@ -120,6 +120,9 @@ class CellFeature:
     me_unif: float = 0.0
     pc_weak: float = 0.0
     me_weak: float = 0.0
+    pc_sq: float = 0.0
+    me_sq: float = 0.0
+    pc_me: float = 0.0
 
 
 def _relative_stats(values_by_gene: dict[str, dict[str, float]]):
@@ -241,6 +244,9 @@ def score_rows(rows, genes, gmax) -> dict[str, CellFeature]:
             me_unif=me_unif,
             pc_weak=pc_weak,
             me_weak=me_weak,
+            pc_sq=pc_rel * pc_rel,
+            me_sq=me_rel * me_rel,
+            pc_me=pc_rel * me_rel,
         )
     return features
 
