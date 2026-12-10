@@ -1,0 +1,207 @@
+{
+  "provenance": "nested arm selection over the degree-2 grid, leave-one-dataset-out",
+  "arms": 298,
+  "selected": {
+    "ancestor_top1": 0.5146579804560261,
+    "ancestor_top3": 0.748099891422367,
+    "ancestor_mrr": 0.6487239055793174,
+    "exact_top1": 0.5615550755939525
+  },
+  "fixed_linear": {
+    "ancestor_top1": 0.5363735070575462,
+    "ancestor_top3": 0.7633007600434311,
+    "ancestor_mrr": 0.6712399064784619,
+    "exact_top1": 0.5896328293736501
+  },
+  "fixed_quadratic": {
+    "ancestor_top1": 0.5515743756786102,
+    "ancestor_top3": 0.7676438653637351,
+    "ancestor_mrr": 0.6809039768569572,
+    "exact_top1": 0.6025917926565875
+  },
+  "baseline": {
+    "ancestor_top1": 0.5168295331161781,
+    "ancestor_top3": 0.743756786102063,
+    "ancestor_mrr": 0.6533677367883822,
+    "exact_top1": 0.5485961123110151
+  },
+  "paired_selected_vs_fixed_quadratic": {
+    "quad": {
+      "anc": {
+        "rows": 921,
+        "selected": 0.5146579804560261,
+        "reference": 0.5515743756786102,
+        "up": 56,
+        "down": 90,
+        "p": 0.00611870337546368
+      },
+      "exact": {
+        "rows": 463,
+        "selected": 0.5615550755939525,
+        "reference": 0.6025917926565875,
+        "up": 28,
+        "down": 47,
+        "p": 0.0369549040273683
+      }
+    },
+    "lin": {
+      "anc": {
+        "rows": 921,
+        "selected": 0.5146579804560261,
+        "reference": 0.5363735070575462,
+        "up": 62,
+        "down": 82,
+        "p": 0.11303096428191356
+      },
+      "exact": {
+        "rows": 463,
+        "selected": 0.5615550755939525,
+        "reference": 0.5896328293736501,
+        "up": 29,
+        "down": 42,
+        "p": 0.1539127693264563
+      }
+    },
+    "pc_wilson": {
+      "anc": {
+        "rows": 921,
+        "selected": 0.5146579804560261,
+        "reference": 0.5168295331161781,
+        "up": 85,
+        "down": 87,
+        "p": 0.9392502353738341
+      },
+      "exact": {
+        "rows": 463,
+        "selected": 0.5615550755939525,
+        "reference": 0.5485961123110151,
+        "up": 46,
+        "down": 40,
+        "p": 0.5900356111485566
+      }
+    }
+  },
+  "choices": [
+    [
+      "me_norm",
+      "me_norm_sq"
+    ],
+    [
+      "pc_unif",
+      "me_norm",
+      "me_rel",
+      "pc_unif_sq",
+      "me_norm_sq",
+      "me_rel_sq",
+      "pc_unif__me_norm",
+      "pc_unif__me_rel",
+      "me_norm__me_rel"
+    ],
+    [
+      "pc_wilson",
+      "pc_rank",
+      "me_norm",
+      "pc_wilson_sq",
+      "pc_rank_sq",
+      "me_norm_sq",
+      "pc_wilson__pc_rank",
+      "pc_wilson__me_norm",
+      "pc_rank__me_norm"
+    ],
+    [
+      "pc_unif",
+      "me_norm",
+      "vote_frac",
+      "pc_unif_sq",
+      "me_norm_sq",
+      "vote_frac_sq",
+      "pc_unif__me_norm",
+      "pc_unif__vote_frac",
+      "me_norm__vote_frac"
+    ],
+    [
+      "me_rank",
+      "vote_frac",
+      "me_rank_sq",
+      "vote_frac_sq",
+      "me_rank__vote_frac"
+    ],
+    [
+      "pc_wilson",
+      "me_norm",
+      "me_unif",
+      "pc_wilson_sq",
+      "me_norm_sq",
+      "me_unif_sq",
+      "pc_wilson__me_norm",
+      "pc_wilson__me_unif",
+      "me_norm__me_unif"
+    ],
+    [
+      "pc_unif",
+      "me_weak",
+      "pc_unif_sq",
+      "me_weak_sq",
+      "pc_unif__me_weak"
+    ],
+    [
+      "pc_wilson",
+      "me_weak",
+      "pc_wilson_sq",
+      "me_weak_sq",
+      "pc_wilson__me_weak"
+    ],
+    [
+      "me_rank",
+      "me_rank_sq"
+    ],
+    [
+      "pc_wilson",
+      "pc_unif",
+      "log_pc",
+      "pc_wilson_sq",
+      "pc_unif_sq",
+      "log_pc_sq",
+      "pc_wilson__pc_unif",
+      "pc_wilson__log_pc",
+      "pc_unif__log_pc"
+    ],
+    [
+      "pc_rank",
+      "me_rank",
+      "vote_frac",
+      "pc_rank_sq",
+      "me_rank_sq",
+      "vote_frac_sq",
+      "pc_rank__me_rank",
+      "pc_rank__vote_frac",
+      "me_rank__vote_frac"
+    ],
+    [
+      "pc_rel",
+      "pc_unif",
+      "vote_frac",
+      "pc_rel_sq",
+      "pc_unif_sq",
+      "vote_frac_sq",
+      "pc_rel__pc_unif",
+      "pc_rel__vote_frac",
+      "pc_unif__vote_frac"
+    ]
+  ],
+  "choice_counts": {
+    "me_norm": 1,
+    "me_norm,me_rel,pc_unif": 1,
+    "me_norm,pc_rank,pc_wilson": 1,
+    "me_norm,pc_unif,vote_frac": 1,
+    "me_rank,vote_frac": 1,
+    "me_norm,me_unif,pc_wilson": 1,
+    "me_weak,pc_unif": 1,
+    "me_weak,pc_wilson": 1,
+    "me_rank": 1,
+    "log_pc,pc_unif,pc_wilson": 1,
+    "me_rank,pc_rank,vote_frac": 1,
+    "pc_rel,pc_unif,vote_frac": 1
+  },
+  "seconds": 1389.1
+}

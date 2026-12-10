@@ -238,6 +238,30 @@ whether any fitted weight is negative, worst per-fold weight sd);
 `train/results/nested_selection.json` holds both nested summaries, the per-fold
 arm choices, and the paired counts.
 
+**Quadratic feature grid (2026-12-10).** The 298-arm grid was rerun with each
+arm's own degree-2 expansion (squares plus pairwise products, up to 9 columns),
+then nested selection over all 298. Grid results are in
+`train/results/feature_search_298_quadratic.csv`; the quadratic expansion is a
+mild, broad gain (+0.005 mean exact@1 versus the same arm's linear form, better
+in 170/298 arms), and the top of the grid is `pc_wilson+pc_unif+me_weak`
+0.586 anc@1 / 0.633 exact@1 — the same arm that led the linear grid, which is
+the reassuring part.
+
+Nested selection over all 298 quadratic arms, however, collapses to
+anc@1 0.515 / exact@1 0.562: worse than the fixed quadratic (0.552 / 0.603,
+paired p = 0.006 / 0.037), worse than fixed linear (0.536 / 0.590, p = 0.113 /
+0.154), and level with `pc_wilson` (0.517 / 0.549, p = 0.94 / 0.59). All 12
+folds chose a different arm, ranging from 2-column `me_norm` to 9-column
+`pc_wilson+pc_unif+log_pc`. So **arm selection on this data is pure noise**:
+the grid's leaders are unreachable by a procedure that must choose a priori, and
+the a-priori quadratic `{pc_rel, me_rel, pc_rel², me_rel², pc_rel·me_rel}`
+remains the best fixed choice. That is the strongest available evidence for
+keeping the five-feature model and for not searching further.
+
+A note on cost: the fitter is now batched (`pack_table`/`fit_columns` in
+`train/m3_ranker.py`), which took a 298-arm × 12-fold nested run from an
+estimated two days to 23 minutes with bit-identical fits.
+
 **Model classes (2026-12-10, fair comparison).** Previously the linear model was
 justified by capacity reasoning plus the gen-1 marker-split numbers; no fair
 bake-off on the real panels existed. One was run: same pooled table, same rows,

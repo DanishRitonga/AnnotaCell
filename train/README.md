@@ -199,6 +199,35 @@ arm. Shape and extended features remain implemented and selectable via
 `--features`. Do not re-run arm selection until there are materially more rows
 per tissue.
 
+## Quadratic feature grid (2026-12-10)
+
+The 298-arm grid rerun with each arm expanded to degree 2 (squares + pairwise
+products of its own features), then nested selection over all 298:
+
+```bash
+uv run python -m train.nested_quadratic_search
+```
+
+| estimate | anc@1 | anc@3 | MRR | exact@1 |
+|---|---:|---:|---:|---:|
+| nested over 298 quadratic arms | 0.515 | 0.748 | 0.649 | 0.562 |
+| fixed quadratic (5 cols, shipped) | **0.552** | **0.768** | **0.681** | **0.603** |
+| fixed linear (2 cols) | 0.536 | 0.763 | 0.671 | 0.590 |
+| `pc_wilson` | 0.517 | 0.744 | 0.653 | 0.549 |
+
+Paired: nested vs fixed quadratic +56/−90 anc@1 (p = 0.006), +28/−47 exact@1
+(p = 0.037); vs fixed linear p = 0.113 / 0.154; vs `pc_wilson` p = 0.94 / 0.59.
+All 12 folds picked a different arm (2–9 columns). Full grid in
+`train/results/feature_search_298_quadratic.csv`, nested summary in
+`train/results/nested_quadratic_search.json`.
+
+Interpretation: the quadratic expansion itself helps (+0.005 mean exact@1 over
+the same arms' linear form, better in 170/298), but *choosing* an arm from the
+grid does not — selection destroys the gain. The a-priori five-feature quadratic
+stays. The fitter is batched (`pack_table`/`fit_columns`), which is what made
+this run take 23 minutes instead of days; fits are bit-identical to the
+per-row loop.
+
 ## Model classes (2026-12-10)
 
 Fair comparison on identical folds and features — this is the first real

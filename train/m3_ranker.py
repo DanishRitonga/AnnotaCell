@@ -28,30 +28,70 @@ from prediction.features import DEFAULT_MIN_PRESENT_FRAC
 from train.m2_baseline import CACHE, FEATURES, fold_metrics, leave_one_dataset_out
 
 
-def standardize(groups: list[tuple[np.ndarray, np.ndarray]]):
-    stacked = np.vstack([x for x, _q in groups])
-    mean = stacked.mean(axis=0)
-    scale = stacked.std(axis=0)
+def pack_groups(groups):
+    """Pack per-row candidate matrices into padded arrays for batched softmax.
+
+    Returns ``(X, Q, mask)`` with shapes ``(rows, max_candidates, features)``,
+    ``(rows, max_candidates)`` and ``(rows, max_candidates)``. Padding is masked
+    out of every reduction, so results match a per-row loop exactly.
+    """
+    rows = len(groups)
+    dim = groups[0][0].shape[1]
+    lengths = np.fromiter((len(x) for x, _q in groups), dtype=np.int64, count=rows)
+    width = int(lengths.max())
+    X = np.zeros((rows, width, dim), dtype=float)
+    Q = np.zeros((rows, width), dtype=float)
+    mask = np.zeros((rows, width), dtype=bool)
+    for index, (x, q) in enumerate(groups):
+        count = len(x)
+        X[index, :count] = x
+        Q[index, :count] = q
+        mask[index, :count] = True
+    return X, Q, mask
+
+
+def _as_packed(groups):
+    if isinstance(groups, tuple):
+        return groups
+    return pack_groups(groups)
+
+
+def standardize(groups):
+    """Column mean/scale over every real candidate row (padding excluded)."""
+    X, _Q, mask = _as_packed(groups)
+    values = X[mask]
+    mean = values.mean(axis=0)
+    scale = values.std(axis=0)
     scale[scale == 0] = 1.0
     return mean, scale
 
 
 def fit_conditional_logit(groups, lam: float = 1e-4) -> np.ndarray:
-    """Listwise softmax over each row's candidates; L2-regularised L-BFGS."""
-    mean, scale = standardize(groups)
-    prepared = [((x - mean) / scale, q) for x, q in groups]
-    dim = prepared[0][0].shape[1]
+    """Listwise softmax over each row's candidates; L2-regularised L-BFGS.
+
+    Batched: one softmax over the whole padded batch per gradient evaluation,
+    instead of a Python loop over rows.
+    """
+    X, Q, mask = _as_packed(groups)
+    mean = X[mask].mean(axis=0)
+    scale = X[mask].std(axis=0)
+    scale[scale == 0] = 1.0
+    Z = (X - mean) / scale
+    dim = Z.shape[2]
+    neg_inf = -np.inf
 
     def loss_grad(weights):
-        loss = 0.5 * lam * float(weights @ weights)
-        grad = lam * weights
-        for x, q in prepared:
-            score = x @ weights
-            score = score - score.max()
-            exp = np.exp(score)
-            prob = exp / exp.sum()
-            loss -= float((q * np.log(np.maximum(prob, 1e-300))).sum())
-            grad += x.T @ (prob - q)
+        scores = Z @ weights
+        scores = np.where(mask, scores, neg_inf)
+        scores = scores - scores.max(axis=1, keepdims=True)
+        exp = np.exp(scores)
+        total = exp.sum(axis=1, keepdims=True)
+        prob = exp / total
+        loss = -float((Q * np.log(np.maximum(prob, 1e-300))).sum())
+        loss += 0.5 * lam * float(weights @ weights)
+        diff = prob - Q
+        grad = np.einsum("rc,rcf->f", diff, Z)
+        grad += lam * weights
         return loss, grad
 
     result = minimize(
@@ -62,6 +102,35 @@ def fit_conditional_logit(groups, lam: float = 1e-4) -> np.ndarray:
         options={"maxiter": 500, "ftol": 1e-11},
     )
     return result.x / scale  # undo the scaling so scores use raw features
+
+
+def pack_table(table: pd.DataFrame, features: list[str]):
+    """Pack every row's eligible candidates once, for all requested features.
+
+    Returns ``(X, Q, mask, datasets)`` where ``X`` is
+    ``(rows, max_candidates, len(features))``. Fitting a subset of the columns is
+    then a slice, so a grid search pays the groupby cost once instead of once
+    per arm.
+    """
+    row_order = []
+    chunks = []
+    cache: dict[str, pd.DataFrame] = {}
+    for rid, group in table.groupby("row", sort=True):
+        eligible = group[group.eligible]
+        if len(eligible) < 2 or not eligible.y.any():
+            continue
+        chunks.append((eligible[list(features)].to_numpy(dtype=float),
+                       eligible.y.to_numpy(dtype=float)))
+        row_order.append((rid, group.dataset.iloc[0]))
+    X, Q, mask = pack_groups([(x, q / q.sum()) for x, q in chunks])
+    return X, Q, mask, [dataset for _rid, dataset in row_order]
+
+
+def fit_columns(packed, columns, lam: float = 1e-4) -> np.ndarray:
+    """Fit the conditional logit on a subset of the packed feature columns."""
+    X, Q, mask, _datasets = packed
+    subset = X[:, :, list(columns)]
+    return fit_conditional_logit((subset, Q, mask), lam=lam)
 
 
 def eligible_groups(table: pd.DataFrame, features: list[str]):
