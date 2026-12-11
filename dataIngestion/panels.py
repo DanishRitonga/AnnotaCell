@@ -1021,7 +1021,7 @@ def _print_datasets(batches) -> None:
 
 
 def _build(dataset_id: str, args) -> dict:
-    return run_build(
+    result = run_build(
         dataset_id,
         group_col=args.group_col,
         k=args.k,
@@ -1033,6 +1033,8 @@ def _build(dataset_id: str, args) -> dict:
         keep_h5ad=args.keep_h5ad,
         panel=args.panel,
     )
+    result.setdefault("status", "done" if not result.get("error") else "error")
+    return result
 
 
 RESULT_KEYS = (
