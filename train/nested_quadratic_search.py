@@ -167,7 +167,7 @@ def main() -> int:
     fixed_quad = fold_metrics(frame, "quad")
     baseline = fold_metrics(frame, "pc_wilson")
     result = {
-        "provenance": "nested arm selection over the degree-2 grid, leave-one-dataset-out",
+        "provenance": "nested arm selection over the degree-2 grid, leave-one-collection-out",
         "arms": len(all_arms),
         "selected": {k: selected.get(k) for k in ("ancestor_top1", "ancestor_top3", "ancestor_mrr", "exact_top1")},
         "fixed_linear": {k: fixed_lin.get(k) for k in ("ancestor_top1", "ancestor_top3", "ancestor_mrr", "exact_top1")},
