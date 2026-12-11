@@ -13,7 +13,9 @@ pinned: false
 Streamlit front end for `prediction.CellTypePredictor`: paste a cluster's marker
 genes and a tissue, get a ranked shortlist of leaf cell types, the calibrated
 set (and its lowest common ancestor), lineage support, competing lineages, and
-optional `/markers` verification.
+optional `/markers` verification. Genes are accepted as symbols, Ensembl ids,
+or HGNC aliases and previous symbols (BCMA → TNFRSF17); ambiguous aliases are
+refused rather than guessed.
 
 The ranking model is `prediction/model.json` (linear over
 `pc_rel, me_rel, pc_sq, me_sq, pc_me`). Panels are **not** built here anymore —

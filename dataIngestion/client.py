@@ -1,7 +1,9 @@
+import json
 import logging
 import sqlite3
 from contextlib import closing
 from functools import lru_cache
+from pathlib import Path
 
 import requests
 from cellxgene_ontology_guide.ontology_parser import OntologyParser
@@ -39,6 +41,19 @@ MARKERS_URL = "https://api.cellxgene.cziscience.com/wmg/v2/markers"
 FULL_MARKERS = 50
 
 ORGANISM_HUMAN = "NCBITaxon:9606"
+
+ALIASES_PATH = Path(__file__).with_name("gene_aliases.json")
+
+
+@lru_cache(maxsize=None)
+def _aliases(path: str) -> dict[str, tuple[str, ...]]:
+    """HGNC aliases and previous symbols, filtered to the cached vocabulary."""
+    try:
+        payload = json.loads(Path(path).read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+    return {alias: tuple(ids) for alias, ids in payload.get("aliases", {}).items()}
+
 
 _ontology = OntologyParser()
 
@@ -283,6 +298,32 @@ class CellxGeneClient:
 
     def gene_to_ensembl(self, symbol):
         return self.id_for("gene", symbol)
+
+    def resolve_gene(self, symbol):
+        """Resolve a symbol, alias or previous symbol to ``(ensembl_id, matched_symbol)``.
+
+        Exact symbols win, so alias handling never changes an existing hit.
+        Otherwise the HGNC index is consulted and a candidate is accepted only
+        when it is in the cached vocabulary and the alias is unambiguous.
+        ``matched_symbol`` is the canonical symbol when a synonym was used.
+        """
+        text = (symbol or "").strip()
+        if not text:
+            return None, None
+        if text.upper().startswith("ENSG"):
+            term_id = text.upper()
+            return (term_id if self.name_for("gene", term_id) else None), None
+        ensembl = self.id_for("gene", text)
+        if ensembl:
+            return ensembl, None
+        candidates = [
+            gene_id
+            for gene_id in _aliases(str(ALIASES_PATH)).get(text.upper(), ())
+            if self.name_for("gene", gene_id)
+        ]
+        if len(candidates) == 1:
+            return candidates[0], self.name_for("gene", candidates[0])
+        return None, None
 
     def ensembl_to_gene(self, ensembl_id):
         return self.name_for("gene", ensembl_id)

@@ -49,6 +49,12 @@ Rules:
 - The expression cache holds ~10% of the corpus genes (marker-biased). The
   verification universe is therefore the cache, not the tissue transcriptome;
   fix or document before quoting p-values.
+- Gene input resolves an exact symbol (case-insensitive) or Ensembl id first,
+  then HGNC `alias_symbol`/`prev_symbol` via `dataIngestion/gene_aliases.json`
+  (56,016 aliases, filtered to the cached vocabulary by
+  `scripts/build_gene_aliases.py`). An alias is accepted only when exactly one
+  candidate is in the vocabulary; the result reports each substitution, so a
+  renamed symbol never silently becomes a different gene.
 
 ## 4. ETL on the Hugging Face Space
 

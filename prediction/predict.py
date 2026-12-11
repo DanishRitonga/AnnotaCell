@@ -37,7 +37,6 @@ from prediction.schemas import (
 log = logging.getLogger(__name__)
 
 BATCH_SIZE = 6
-ENSEMBL_PREFIX = "ENSG"
 MAX_ALTERNATIVES = 3
 
 
@@ -84,7 +83,7 @@ class CellTypePredictor:
             raise ValueError("no genes supplied")
 
         tissue_id, tissue_name = self._resolve_tissue(tissue)
-        resolved, missing = self._resolve_genes(input_symbols)
+        resolved, missing, synonyms = self._resolve_genes(input_symbols)
         if not resolved:
             raise ValueError(f"none of the supplied genes are known: {', '.join(missing)}")
 
@@ -251,6 +250,7 @@ class CellTypePredictor:
             input_genes=resolved,
             missing_genes=missing,
             uncached_genes=uncached,
+            synonym_genes=synonyms,
             snapshot_id=current,
             min_present=min_present,
             n_candidates=len(features),
@@ -287,19 +287,18 @@ class CellTypePredictor:
         return max(common, key=lambda term: len(self.client.ancestors(term)))
 
     def _resolve_genes(self, symbols):
-        resolved, missing, seen = [], [], set()
+        resolved, missing, synonyms, seen = [], [], {}, set()
         for symbol in symbols:
-            if symbol.upper().startswith(ENSEMBL_PREFIX):
-                ensembl = symbol.upper() if self.client.name_for("gene", symbol.upper()) else None
-            else:
-                ensembl = self.client.gene_to_ensembl(symbol)
+            ensembl, matched = self.client.resolve_gene(symbol)
             if ensembl is None:
                 missing.append(symbol)
                 continue
+            if matched and matched.upper() != symbol.strip().upper():
+                synonyms[symbol] = matched
             if ensembl not in seen:
                 seen.add(ensembl)
                 resolved.append(ensembl)
-        return resolved, missing
+        return resolved, missing, synonyms
 
     def _resolve_tissue(self, tissue):
         text = (tissue or "").strip()

@@ -218,7 +218,7 @@ def main() -> None:
     lookup = {f"{name} ({term_id})": (term_id, name) for term_id, name in options}
     tissue_label = st.selectbox("Tissue", list(lookup), index=0)
     genes_text = st.text_area(
-        "Marker genes (symbols or Ensembl ids)", value=SAMPLE_GENES, height=110
+        "Marker genes (symbols, aliases or Ensembl ids)", value=SAMPLE_GENES, height=110
     )
     genes = parse_genes(genes_text)
 
@@ -251,6 +251,9 @@ def main() -> None:
             f"{len(result.uncached_genes)} genes are not cached at this snapshot and were skipped: "
             + ", ".join(result.uncached_genes[:8])
         )
+    if result.synonym_genes:
+        pairs = ", ".join(f"{k} → {v}" for k, v in list(result.synonym_genes.items())[:8])
+        st.info(f"Read as synonyms: {pairs}")
     if result.missing_genes:
         st.info(f"Unrecognised genes: {', '.join(result.missing_genes[:8])}")
 

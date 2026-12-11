@@ -124,6 +124,7 @@ class PredictionResult(BaseModel):
     input_genes: list[str] = Field(default_factory=list)
     missing_genes: list[str] = Field(default_factory=list)
     uncached_genes: list[str] = Field(default_factory=list)
+    synonym_genes: dict[str, str] = Field(default_factory=dict)
     snapshot_id: str | None = None
     min_present: int = 0
     n_candidates: int = 0
