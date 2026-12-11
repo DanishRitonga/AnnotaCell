@@ -396,7 +396,24 @@ Next:
    panel-conditional model (or `{pc_rel, me_rel}` for both families) is the
    next feature decision; gene-specificity weighting and contamination handling
    remain deferred to M5.
-3. **Model**: linear only; no capacity without a significant gap.
+3. **Model**: the shipped quadratic is the most complex model the data
+   supports. The 2x16 MLP does not lose, it ties (0.553/0.600 vs 0.552/0.603);
+   the 0.007 row is an *unbalanced* MLP collapsing on 3 % positives, which is a
+   class-weight bug, not evidence about capacity.
+4. **Open — is capacity data-limited?** Likely yes, and testable later without
+   burning the current budget. The effective sample size is the 921 rows, not
+   the 76,530 pairs, because the loss is per-row and pairs inside a row share
+   one label. With 2 inputs a 2x16 MLP has 337 parameters (2.7 rows/parameter);
+   the quadratic has 5 (184 rows/parameter). Three independent families
+   (quadratic, MLP 2x16, pairwise logit) land at 0.55-0.60, the signature of a
+   data/label ceiling: the truth is the top expresser on only 38.4 % of genes.
+   Later test, pre-registered: a learning curve over row subsamples
+   (10/25/50/100 % per tissue) for quadratic vs tuned MLP vs tuned MLP with
+   weight decay, reporting train-vs-test gap, plus a capacity-matched linear
+   control. If the MLP gap closes as n grows, capacity was data-limited; if it
+   stays flat, it is inductive bias or optimisation. Detecting a +0.02
+   difference at 80 % power needs roughly 3-5x the current rows, so this should
+   ride on M2b rather than on re-tuning today.
 
 **Gene co-occurrence — deferred to M5, not part of M2.** The snapshot supports a gene-gene similarity directly
 (6,286 genes × 6,712 `(tissue, cell)` units; binarize `pc ≥ 0.1` into bitmasks,
@@ -529,7 +546,7 @@ only: does the model rank better with more examples per tissue?
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation (done 2026-11-25) | 447 scored rows, 12 LODO folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
-| M2b | data-volume ablation | hold features/model/snapshot fixed; add datasets to grow trainable rows per tissue; report the learning curve of ancestor@k vs rows per tissue (no reference-coverage claim) |
+| M2b | data-volume ablation | add datasets to grow trainable rows per tissue; report learning curves of ancestor@k / exact@1 vs rows per tissue for the quadratic and a tuned MLP (train-vs-test gap included), plus the capacity-matched control; no reference-coverage claim |
 | M3 | ranker + artifact + calibration (done 2026-12-10) | shipped the quadratic logit `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`: pooled 0.552 / 0.603 vs 0.517 / 0.549 (`pc_wilson`) and 0.536 / 0.590 (linear); paired linear→quadratic p = 0.076 ancestor@1 / 0.307 exact@1, nested 2-arm 0.547/0.592, 7/12 folds. Best/tied-best of nine model classes. Conformal q = 2.573 at 0.901; serve parity 24/24 |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
