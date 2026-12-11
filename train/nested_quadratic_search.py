@@ -173,7 +173,9 @@ def main() -> int:
         "fixed_linear": {k: fixed_lin.get(k) for k in ("ancestor_top1", "ancestor_top3", "ancestor_mrr", "exact_top1")},
         "fixed_quadratic": {k: fixed_quad.get(k) for k in ("ancestor_top1", "ancestor_top3", "ancestor_mrr", "exact_top1")},
         "baseline": {k: baseline.get(k) for k in ("ancestor_top1", "ancestor_top3", "ancestor_mrr", "exact_top1")},
-        "paired_selected_vs_fixed_quadratic": paired(frame, frame, "quad"),
+        "paired_selected_vs_fixed_quadratic": paired(
+            frame, frame.assign(s=frame["quad"]), "s"
+        ),
         "choices": [list(choice) for choice in chosen],
         "choice_counts": dict(Counter(",".join(sorted(set(c) & set(BASE))) for c in chosen)),
         "seconds": round(time.time() - start, 1),
