@@ -13,3 +13,4 @@ inputt.csv
 10-top-cluster.csv
 .logs/
 train/.cache/
+cellxgene-slim.sqlite
