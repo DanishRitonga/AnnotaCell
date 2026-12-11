@@ -74,12 +74,13 @@ def ensure_db(path: Path, url: str) -> Path:
     if path.exists() or not url:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
     with requests.get(url, stream=True, timeout=120) as response:
         response.raise_for_status()
         total = int(response.headers.get("content-length") or 0)
         progress = st.progress(0.0, text=f"downloading cache to {path}")
         written = 0
-        with path.open("wb") as handle:
+        with part.open("wb") as handle:
             for chunk in response.iter_content(chunk_size=1 << 20):
                 if not chunk:
                     continue
@@ -88,6 +89,12 @@ def ensure_db(path: Path, url: str) -> Path:
                 if total:
                     progress.progress(min(written / total, 1.0), text=f"{written / 1e9:.1f} GB")
         progress.empty()
+    if total:
+        size = part.stat().st_size
+        if size != total:
+            part.unlink(missing_ok=True)
+            raise RuntimeError(f"cache download incomplete: {size} of {total} bytes")
+    part.replace(path)
     return path
 
 

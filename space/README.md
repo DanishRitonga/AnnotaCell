@@ -27,6 +27,12 @@ to it. It is not in this repo; provide it one of these ways:
 - `CELLXGENE_DB=/data/cellxgene.sqlite` — mount or copy the file.
 - `CELLXGENE_DB_URL=https://...` — downloaded to `CELLXGENE_DB` on first use.
 
+The deployed Space uses the slim artifact
+`danishritonga/annotacell-cache:cellxgene-slim.sqlite` (2.53 GB): the 15
+tissues that have `/markers` labels, same snapshot, predictions identical to
+the full cache. `scripts/` does not publish it; it was produced by copying the
+full cache, deleting the non-marker tissues and vacuuming.
+
 Local run from the repo root:
 
 ```bash

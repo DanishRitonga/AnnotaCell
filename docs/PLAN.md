@@ -541,6 +541,13 @@ only: does the model rank better with more examples per tissue?
   SQLite cache, provided with `CELLXGENE_DB` (file) or `CELLXGENE_DB_URL`
   (download); it never writes expression. `Dockerfile` runs
   `streamlit run app.py --server.port=7860`.
+  Deployed at `danishritonga/annotacell`. The cache it reads is the slim
+  artifact `danishritonga/annotacell-cache:cellxgene-slim.sqlite` (2.53 GB,
+  15 marker tissues, 12.7 M rows, same snapshot; predictions are bit-identical
+  to the full cache on every tissue it keeps). `CELLXGENE_DB_URL` points at it
+  and `CELLXGENE_DB=/data/cellxgene.sqlite` (image default) receives the
+  download. Free Spaces have no persistent storage, so every restart downloads
+  it again (~15 s observed); the fetch is atomic (`.part` + size check).
 - `scripts/sync_space.py`: uploads `space/` **plus** the `prediction/` and
   `dataIngestion/` packages (the Space repo is flat, so the imports must sit
   beside `app.py`). One sync path:
@@ -548,13 +555,16 @@ only: does the model rank better with more examples per tissue?
     commit on `main` that touches `space/` uploads it via
     `scripts/sync_space.py`. No push to GitHub is required. SSH is the default
     transport; it clones `git@hf.co:spaces/<HF_SPACE>`, mirrors the staged
-    payload, commits and pushes. Credentials come from `.env.hf` (gitignored) or
-    the environment; only `HF_SPACE` is required for SSH. There is no GitHub
+    payload, commits and pushes. Credentials come from `.env.hf` (gitignored),
+    the environment, or the `hf auth login` token (API transport). Note that
+    HF rotated its SSH host keys on 2026-12-09; a stale `known_hosts` entry
+    breaks the SSH transport, which the API path avoids. There is no GitHub
     Actions workflow.
 - Required configuration:
   - panel builds: `HF_TOKEN` + `HF_DATASET` (`HF_DATASET_PRIVATE=1`) to publish,
     optional `ANNOTACELL_WORK` for the scratch root (default `/tmp/annotacell`);
-  - serving Space: `CELLXGENE_DB` (and/or `CELLXGENE_DB_URL`), optional
+  - serving Space: `CELLXGENE_DB_URL` (currently the slim artifact above);
+    `CELLXGENE_DB` is baked into the image as `/data/cellxgene.sqlite`, optional
     `ANNOTACELL_MODEL`;
   - sync: `.env.hf` with `HF_SPACE`; `HF_TOKEN` only for `HF_TRANSPORT=api`.
 - `dataIngestion/panels.py`: the local builder (`datasets`, `inspect`, `build`,
