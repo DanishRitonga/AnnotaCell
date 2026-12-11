@@ -32,10 +32,10 @@ for _candidate in (_HERE, _HERE.parent):
         sys.path.insert(0, str(_candidate))
 
 import pandas as pd
-import requests
 import streamlit as st
 
 from dataIngestion.client import CellxGeneClient
+from fetch_cache import fetch
 from prediction import CellTypePredictor, MarkerVerifier
 
 HERE = _HERE
@@ -73,28 +73,14 @@ def ensure_db(path: Path, url: str) -> Path:
     """Download the cache once if a URL is configured and the file is absent."""
     if path.exists() or not url:
         return path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
-    with requests.get(url, stream=True, timeout=120) as response:
-        response.raise_for_status()
-        total = int(response.headers.get("content-length") or 0)
-        progress = st.progress(0.0, text=f"downloading cache to {path}")
-        written = 0
-        with part.open("wb") as handle:
-            for chunk in response.iter_content(chunk_size=1 << 20):
-                if not chunk:
-                    continue
-                handle.write(chunk)
-                written += len(chunk)
-                if total:
-                    progress.progress(min(written / total, 1.0), text=f"{written / 1e9:.1f} GB")
-        progress.empty()
-    if total:
-        size = part.stat().st_size
-        if size != total:
-            part.unlink(missing_ok=True)
-            raise RuntimeError(f"cache download incomplete: {size} of {total} bytes")
-    part.replace(path)
+    progress = st.progress(0.0, text=f"downloading cache to {path}")
+
+    def report(written: int, total: int) -> None:
+        if total:
+            progress.progress(min(written / total, 1.0), text=f"{written / 1e9:.1f} GB")
+
+    fetch(url, path, report)
+    progress.empty()
     return path
 
 

@@ -23,4 +23,4 @@ RUN mkdir -p /data
 
 EXPOSE 7860
 HEALTHCHECK CMD curl -fsS http://localhost:7860/_stcore/health || exit 1
-CMD ["streamlit", "run", "app.py", "--server.port=7860", "--server.address=0.0.0.0"]
+CMD ["sh", "-c", "python fetch_cache.py && exec streamlit run app.py --server.port=7860 --server.address=0.0.0.0"]
