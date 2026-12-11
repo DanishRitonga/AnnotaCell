@@ -1,3 +1,13 @@
+---
+title: AnnotaCell
+emoji: 🧬
+colorFrom: indigo
+colorTo: purple
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # AnnotaCell serving app
 
 Streamlit front end for `prediction.CellTypePredictor`: paste a cluster's marker

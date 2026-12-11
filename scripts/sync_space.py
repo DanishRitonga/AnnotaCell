@@ -222,6 +222,13 @@ def main() -> int:
 
     load_env_file(root / args.env_file)
     token = args.token or os.environ.get("HF_TOKEN")
+    if not token:
+        try:
+            from huggingface_hub import get_token
+        except ImportError:
+            pass
+        else:
+            token = get_token()
     space = args.space or os.environ.get("HF_SPACE")
     transport = args.transport or os.environ.get("HF_TRANSPORT", "auto")
     if transport == "auto":
