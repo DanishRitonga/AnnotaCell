@@ -31,6 +31,7 @@ from prediction.features import CellFeature, decision_scores, minimum_present, s
 
 REPO = "danishritonga/annotacell"
 BASE = f"https://huggingface.co/datasets/{REPO}/resolve/main"
+DATASETS_URL = "https://api.cellxgene.cziscience.com/curation/v1/datasets"
 CACHE = Path(__file__).with_name(".cache")
 FEATURES = ("pc_wilson", "me_norm", "vote_frac")
 LOGPC_FEATURES = ("log_pc", "me_norm", "vote_frac")
@@ -38,6 +39,45 @@ ZERO = (0.0, 0.0, 0.0)
 
 
 PANEL_ROOTS = {"expression": "panels", "intensity": "panels-intensity"}
+
+PURITY_BANDS = (
+    (0.0, 0.8, "<0.80"),
+    (0.8, 0.9, "0.80-0.90"),
+    (0.9, 0.99, "0.90-0.99"),
+    (0.99, 1.01, ">=0.99"),
+)
+
+
+def collection_map(datasets, cache: Path = CACHE / "collections.json") -> dict[str, str]:
+    """dataset_id -> collection_id, from the curation index. Cached on disk.
+
+    Leave-one-collection-out exists because two datasets can come from one
+    collection (an HCA harmonization umbrella, for instance); folds must keep
+    such siblings together.
+    """
+    mapping = json.loads(cache.read_text()) if cache.exists() else {}
+    if any(dataset not in mapping for dataset in datasets):
+        index = requests.get(DATASETS_URL, timeout=120).json()
+        mapping = {
+            entry["dataset_id"]: entry.get("collection_id") or entry["dataset_id"]
+            for entry in index
+        }
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(mapping))
+    return {dataset: mapping.get(dataset, dataset) for dataset in datasets}
+
+
+def pair_tables(panels) -> pd.DataFrame:
+    """Concatenate the per-panel pair tables, keeping their row ids distinct."""
+    frames = []
+    for panel in panels:
+        suffix = "" if panel == "expression" else "-intensity"
+        frame = pd.read_parquet(CACHE / f"pairs{suffix}.parquet")
+        if len(panels) > 1:
+            frame["panel"] = panel
+            frame["row"] = panel + ":" + frame["row"].astype(str)
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
 
 
 def load_panels(repo: str = REPO, root: str = "panels") -> pd.DataFrame:
@@ -70,10 +110,15 @@ def load_panels(repo: str = REPO, root: str = "panels") -> pd.DataFrame:
                         "cluster": str(label["cluster"]),
                         "truth": str(label["label_id"]),
                         "truth_name": label["label_name"],
+                        "purity": float(label["purity"]),
+                        "n_total": int(label["n_total"]),
                         "genes": genes,
                     }
                 )
-    return pd.DataFrame(rows)
+    frame = pd.DataFrame(rows)
+    mapping = collection_map(sorted(frame.dataset.unique()))
+    frame["collection"] = frame.dataset.map(mapping)
+    return frame
 
 
 def global_gmax(con: sqlite3.Connection) -> dict[str, float]:
@@ -94,6 +139,10 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
 
     onto = OntologyParser()
 
+    depth = {
+        truth: len(onto.get_term_ancestors(truth, include_self=False)) + 1
+        for truth in rows.truth.unique()
+    }
     pairs = []
     for row_idx, row in rows.iterrows():
         candidates = set(client.tissue_leaves(row.tissue))
@@ -133,8 +182,11 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
                 {
                     "row": row_idx,
                     "dataset": row.dataset,
+                    "collection": row.collection,
                     "tissue": row.tissue,
                     "truth": row.truth,
+                    "purity": float(row.purity),
+                    "depth": depth.get(row.truth, 1),
                     "kind": kind,
                     "K": k,
                     "gate": gate,
@@ -196,16 +248,39 @@ def fold_metrics(test: pd.DataFrame, column: str) -> dict:
     return out
 
 
-def leave_one_dataset_out(table: pd.DataFrame) -> tuple[pd.DataFrame, list[dict]]:
-    """Fit on the other datasets, score the held-out one, with both feature sets."""
+def stratified(test: pd.DataFrame, column: str) -> dict:
+    """Metrics by label kind, purity band and ontology depth of the truth."""
+    out = {"kind": {}, "purity": {}, "depth": {}}
+    for kind, group in test.groupby("kind"):
+        out["kind"][str(kind)] = fold_metrics(group, column)
+    for low, high, name in PURITY_BANDS:
+        group = test[(test.purity >= low) & (test.purity < high)]
+        if not group.empty:
+            out["purity"][name] = fold_metrics(group, column)
+    bands = pd.cut(test.depth, [0, 2, 4, 100], labels=["1-2", "3-4", "5+"])
+    for name, group in test.groupby(bands, observed=True):
+        out["depth"][str(name)] = fold_metrics(group, column)
+    return out
+
+
+def leave_one_fold_out(table: pd.DataFrame, key: str = "collection") -> tuple[pd.DataFrame, list[dict]]:
+    """Fit on the other folds, score the held-out one, with both feature sets.
+
+    ``key`` is ``collection`` for the reported protocol; ``dataset`` reproduces
+    the pre-2026-12 numbers and is kept for provenance.
+    """
     scored = []
     per_fold = []
-    for dataset in sorted(table.dataset.unique()):
-        train = table[table.dataset != dataset]
-        test = table[table.dataset == dataset].copy()
+    for value in sorted(table[key].unique()):
+        train = table[table[key] != value]
+        test = table[table[key] == value].copy()
         if not test.y.any():
             continue
-        fold = {"dataset": dataset[:8], "rows": int(test.row.nunique())}
+        fold = {
+            key: value[:8],
+            "datasets": int(test.dataset.nunique()),
+            "rows": int(test.row.nunique()),
+        }
         for name, columns, column in (
             ("model", FEATURES, "score"),
             ("log_pc", LOGPC_FEATURES, "score_logpc"),
@@ -222,6 +297,31 @@ def leave_one_dataset_out(table: pd.DataFrame) -> tuple[pd.DataFrame, list[dict]
     return pd.concat(scored), per_fold
 
 
+def panel_table(panel: str, args) -> pd.DataFrame:
+    """Load the cached pair table, or rebuild it from the panels and the cache."""
+    suffix = "" if panel == "expression" else "-intensity"
+    table_path = CACHE / f"pairs{suffix}.parquet"
+    if table_path.exists() and not args.rebuild:
+        table = pd.read_parquet(table_path)
+        print(f"loaded {len(table)} pairs from {table_path}")
+        return table
+    con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
+    client = CellxGeneClient(args.db)
+    panels_path = CACHE / f"panels{suffix}.parquet"
+    if panels_path.exists() and not args.refresh_panels:
+        rows = pd.read_parquet(panels_path)
+    else:
+        rows = load_panels(args.repo, PANEL_ROOTS[panel])
+        rows.to_parquet(panels_path)
+    print(f"panels: {len(rows)} rows over {rows.dataset.nunique()} datasets")
+    gmax = global_gmax(con)
+    print(f"gmax: {len(gmax)} genes")
+    table = build_table(rows, client, con, gmax)
+    table.to_parquet(table_path)
+    print(f"wrote {len(table)} pairs to {table_path}")
+    return table
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="M2 GaussianNB baseline on the real panels.")
     parser.add_argument("--db", default="cellxgene.sqlite")
@@ -229,34 +329,28 @@ def main() -> int:
     parser.add_argument("--out", help="results path (default: the panel's cache)")
     parser.add_argument("--rebuild", action="store_true", help="ignore the cached feature table")
     parser.add_argument("--refresh-panels", action="store_true", help="re-download panels")
-    parser.add_argument("--panel", default="expression", choices=sorted(PANEL_ROOTS))
+    parser.add_argument(
+        "--panel", default="expression", choices=sorted(PANEL_ROOTS) + ["both"],
+        help="both trains on the union, which is what the shipped model uses",
+    )
+    parser.add_argument(
+        "--folds", default="collection", choices=("collection", "dataset"),
+        help="grouping key for the held-out folds (default: collection)",
+    )
     args = parser.parse_args()
 
     CACHE.mkdir(parents=True, exist_ok=True)
+    panels = ["expression", "intensity"] if args.panel == "both" else [args.panel]
+    for panel in panels:
+        panel_table(panel, args)
+    table = pair_tables(panels)
     suffix = "" if args.panel == "expression" else "-intensity"
-    table_path = CACHE / f"pairs{suffix}.parquet"
-    if table_path.exists() and not args.rebuild:
-        table = pd.read_parquet(table_path)
-        print(f"loaded {len(table)} pairs from {table_path}")
-    else:
-        con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
-        client = CellxGeneClient(args.db)
-        panels_path = CACHE / f"panels{suffix}.parquet"
-        if panels_path.exists() and not args.refresh_panels:
-            rows = pd.read_parquet(panels_path)
-        else:
-            rows = load_panels(args.repo, PANEL_ROOTS[args.panel])
-            rows.to_parquet(panels_path)
-        print(f"panels: {len(rows)} rows over {rows.dataset.nunique()} datasets")
-        gmax = global_gmax(con)
-        print(f"gmax: {len(gmax)} genes")
-        table = build_table(rows, client, con, gmax)
-        table.to_parquet(table_path)
-        print(f"wrote {len(table)} pairs to {table_path}")
+    if args.panel == "both":
+        suffix = "-both"
 
     total_rows = int(table.row.nunique())
     unreachable = int(table.loc[table.kind == "unreachable", "row"].nunique())
-    scored, per_fold = leave_one_dataset_out(table)
+    scored, per_fold = leave_one_fold_out(table, args.folds)
 
     def pooled(name: str) -> dict:
         column = {"model": "score", "log_pc": "score_logpc", "pc_wilson": "pc_wilson"}[name]
@@ -265,10 +359,17 @@ def main() -> int:
     results = {
         "rows_total": total_rows,
         "rows_unreachable": unreachable,
+        "protocol": f"leave-one-{args.folds}-out",
+        "datasets": int(table.dataset.nunique()),
+        "collections": int(table.collection.nunique()),
         "pairs": int(len(table)),
         "positives": int(table.y.sum()),
         "eligible_pairs": int(table.eligible.sum()),
         "pooled": {name: pooled(name) for name in ("model", "log_pc", "pc_wilson")},
+        "stratified": {
+            name: stratified(scored, column)
+            for name, column in (("model", "score"), ("log_pc", "score_logpc"), ("pc_wilson", "pc_wilson"))
+        },
         "folds": per_fold,
     }
     out_path = Path(args.out) if args.out else CACHE / f"m2_results{suffix}.json"

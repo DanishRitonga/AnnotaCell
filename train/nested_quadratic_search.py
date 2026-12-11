@@ -122,21 +122,21 @@ def main() -> int:
     args = parser.parse_args()
 
     table = pooled()
-    datasets = sorted(table.dataset.unique())
+    collections = sorted(table.collection.unique())
     all_arms = arms()
-    print(f"{len(all_arms)} arms, {table.row.nunique()} rows, {len(datasets)} folds", flush=True)
+    print(f"{len(all_arms)} arms, {table.row.nunique()} rows, {len(collections)} folds", flush=True)
 
     linear = ["pc_rel", "me_rel"]
     quadratic = linear + ["pc_rel_sq", "me_rel_sq", "pc_rel__me_rel"]
 
     chosen, scored = [], []
     start = time.time()
-    for position, dataset in enumerate(datasets, 1):
-        others = [name for name in datasets if name != dataset]
+    for position, collection in enumerate(collections, 1):
+        others = [name for name in collections if name != collection]
         inner = others[position % len(others)]
-        outer_train = table[table.dataset != dataset]
-        inner_train = outer_train[outer_train.dataset != inner]
-        inner_test = table[table.dataset == inner]
+        outer_train = table[table.collection != collection]
+        inner_train = outer_train[outer_train.collection != inner]
+        inner_test = table[table.collection == inner]
 
         packed_inner = pack_table(inner_train, COLS)
         best = None
@@ -151,12 +151,12 @@ def main() -> int:
         chosen.append(tuple(features))
 
         packed_outer = pack_table(outer_train, COLS)
-        test = table[table.dataset == dataset].copy()
+        test = table[table.collection == collection].copy()
         for name, arm in (("s", features), ("lin", linear), ("quad", quadratic)):
             test[name] = scores_for(packed_outer, None, test, arm).reindex(test.index)
         scored.append(test)
         print(
-            f"  fold {position:2d}/{len(datasets)} {dataset[:8]} "
+            f"  fold {position:2d}/{len(collections)} {collection[:8]} "
             f"{len(features)} cols  ({time.time() - start:.0f}s)",
             flush=True,
         )

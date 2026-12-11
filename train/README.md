@@ -104,16 +104,20 @@ a panel below ~50% coverage is not trainable as-is.
 
 `train/m2_baseline.py` reads the Hub panels, joins labels to the local `/query`
 cache, builds one `(cluster, candidate)` feature table, and evaluates with
-leave-one-dataset-out. No network beyond the panel download; `--refresh-panels`
-re-fetches it, `--rebuild` rebuilds the pair table.
+leave-one-collection-out (folds are CELLxGENE collections, so datasets from one
+collection stay together; `--folds dataset` reproduces the old key).
+`--panel both` evaluates the union of the two panel families, which is what the
+shipped model uses. No network beyond the panel download and a cached
+dataset->collection index; `--refresh-panels` re-fetches it, `--rebuild`
+rebuilds the pair table.
 
 ```bash
 uv run python -m train.m2_baseline --db cellxgene.sqlite
 ```
 
 Caches `train/.cache/panels.parquet`, `pairs.parquet`, `m2_results.json`
-(gitignored). Result on the 2026-11-24 panels (447 scored rows of 577, 12
-leave-one-dataset-out folds):
+(gitignored). Result on the 2026-11-24 panels (447 scored rows of 577, 11
+collection folds; the numbers are unchanged from the 12 dataset folds):
 
 | scorer | anc@1 | anc@3 | anc@5 | MRR | exact@1 |
 |---|---:|---:|---:|---:|---:|
@@ -158,7 +162,7 @@ the gain does not survive honest selection *on this family*.
 
 The intensity family (`--panel intensity`) exposes `me` signal that the
 detection-filtered family hides, so the final model pools both tables
-(leave-one-dataset-out still holds out a dataset's two panels together):
+(leave-one-collection-out; `--panel both` holds out a collection's datasets and panels together):
 
 ```bash
 uv run python -m train.m2_baseline --db cellxgene.sqlite --panel intensity
@@ -266,7 +270,8 @@ to the majority class. Use oversampling for neural nets here.
 `prediction/model.json` holds the final `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`
 ranker (format
 `version 2, kind: linear`): `features`, `weights` (no intercept), the snapshot,
-the training table provenance, the leave-one-dataset-out evaluation, and the
+the training table provenance, the leave-one-collection-out evaluation with
+purity/depth strata, and the
 conformal calibration (`global_q`, plus per-tissue `q` for tissues with >= 20
 rows). It is trained on the pooled expression + intensity tables; the artifact
 is written by `write_artifact` from `train.m3_ranker`. `CellTypePredictor` scores candidates with `w · x`, ranks only gated

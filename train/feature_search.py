@@ -135,13 +135,13 @@ def run_grid(table: pd.DataFrame, grid: int) -> pd.DataFrame:
 
 def run_nested(table: pd.DataFrame, grid: int) -> dict:
     arms = arms_for(grid)
-    datasets = sorted(table.dataset.unique())
+    collections = sorted(table.collection.unique())
     chosen, scored = [], []
-    for index, dataset in enumerate(datasets):
-        others = [name for name in datasets if name != dataset]
+    for index, collection in enumerate(collections):
+        others = [name for name in collections if name != collection]
         inner = others[index % len(others)]
-        inner_train = table[(table.dataset != dataset) & (table.dataset != inner)]
-        inner_test = table[table.dataset == inner].copy()
+        inner_train = table[(table.collection != collection) & (table.collection != inner)]
+        inner_test = table[table.collection == inner].copy()
         best = None
         for features in arms:
             try:
@@ -153,10 +153,10 @@ def run_nested(table: pd.DataFrame, grid: int) -> dict:
                 best = (value, features)
         features = best[1]
         chosen.append(tuple(features))
-        test = table[table.dataset == dataset].copy()
-        test["s"] = fit_score(table[table.dataset != dataset], test, features)
+        test = table[table.collection == collection].copy()
+        test["s"] = fit_score(table[table.collection != collection], test, features)
         scored.append(test)
-        print(f"  fold {dataset[:8]:9} {'+'.join(features)}", flush=True)
+        print(f"  fold {collection[:8]:9} {'+'.join(features)}", flush=True)
 
     frame = pd.concat(scored)
     selected = fold_metrics(frame, "s")

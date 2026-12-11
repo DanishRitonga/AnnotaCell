@@ -162,12 +162,44 @@ Shipped (2026-12-10): a linear ranker over five features — `pc_rel`, `me_rel`
 and their quadratic expansion (`pc_sq`, `me_sq`, `pc_me`) — with a
 split-conformal set. `prediction/model.json` is `kind: linear`, weights
 5.11 / 22.87 / −5.88 / −12.73 / 6.89, conformal q = 2.573 at 0.901 coverage.
-Pooled LODO 0.552 ancestor@1 / 0.603 exact@1 vs 0.536 / 0.590 for the two-feature
-arm and 0.517 / 0.549 for `pc_wilson`. The quadratic term is a weak but
-consistent gain (paired ancestor@1 +34/−20, p = 0.076; 7 of 12 datasets up), and
-it was the best of nine model classes tested on identical folds. It is
-trained on the union of both panel families (expression + intensity),
-leave-one-dataset-out, so a dataset's two panels are always held out together.
+Pooled leave-one-collection-out 0.549 ancestor@1 / 0.600 exact@1 vs 0.536 /
+0.590 for the two-feature arm and 0.517 / 0.549 for `pc_wilson`. The quadratic
+term is a weak but consistent gain (paired ancestor@1 +34/−20, p = 0.076; 7 of 12
+datasets up), and it was the best of nine model classes tested on identical
+folds. It is trained on the union of both panel families (expression +
+intensity), leave-one-collection-out, so a collection's datasets and panels are
+always held out together.
+
+**Protocol.** Folds are whole CELLxGENE collections, not datasets. One
+collection (`854c0855`, the HCA harmonization umbrella) contributes two
+datasets — skeletal muscle and pancreas — and separating them would hold out one
+while its sibling stayed in training. The pool is 12 datasets over 11
+collections, with disjoint donors (32 vs 20, intersection empty). Switching the
+key moved ancestor@1 from 0.552 to 0.549 and exact@1 from 0.603 to 0.600 (three
+rows), so the earlier numbers were not inflated by same-sample splitting; the
+pool simply had one collection spanning two datasets. `--folds dataset`
+reproduces the old key.
+
+**Stratified (shipped logit, from `model.json`).**
+
+| slice | rows | ancestor@1 | ancestor@5 | exact@1 |
+|---|---:|---:|---:|---:|
+| all scored | 921 | 0.549 | 0.840 | 0.600 |
+| leaf labels | 463 | 0.600 | 0.901 | 0.600 |
+| parent labels | 458 | 0.498 | 0.779 | — |
+| purity < 0.80 | 88 | 0.273 | 0.580 | 0.400 |
+| purity 0.80–0.90 | 52 | 0.462 | 0.731 | 0.500 |
+| purity 0.90–0.99 | 152 | 0.717 | 0.921 | 0.793 |
+| purity ≥ 0.99 | 629 | 0.555 | 0.866 | 0.596 |
+| label depth 1–2 | 24 | 0.833 | 0.917 | — |
+| label depth 3–4 | 95 | 0.695 | 0.958 | 1.000 |
+| label depth 5+ | 802 | 0.524 | 0.824 | 0.595 |
+
+206 rows are unreachable (no positive among the tissue's candidates) and are
+excluded from scoring. Depth is the ontology depth of the truth label; exact@1
+is undefined for parent labels, so it is reported only where leaf rows exist.
+The 0.90–0.99 purity band beating ≥0.99 is composition, not purity: the
+top band is dominated by deep, hard labels.
 Serving is strict-cache: it does not fetch or write expression, and reports
 uncached genes (cache coverage of panel genes: 77.5% expression, 68.7%
 intensity, against a 6.3k-gene cache).
@@ -176,9 +208,11 @@ History: the marker-based GaussianNB (0.807 on a reconstructed split) did not
 survive the move to real panels, the three-feature NB lost to `pc_wilson`
 alone, and `pc_wilson` alone tied the relative features on the expression family
 (0.586 vs 0.595 ancestor@1). The final model exists because the intensity panel
-family exposes `me` signal that the detection-filtered family hides. All numbers
-below are leave-one-dataset-out against snapshot 1762972271 (26.9M expression
-rows, 6,331 genes, 6,712 tissue-cell pairs).
+family exposes `me` signal that the detection-filtered family hides. Exploratory numbers
+below were produced under leave-one-dataset-out on the expression family unless
+noted; the shipped protocol is leave-one-collection-out, and the key change
+alone is under 1 pp (see Protocol). All numbers are against snapshot 1762972271
+(26.9M expression rows, 6,331 genes, 6,712 tissue-cell pairs).
 
 **Training surface.** 577 rows -> 102 unreachable -> 3 with no eligible
 candidate, 4 with one, 21 without an eligible positive -> 447 scored; 37,407
@@ -478,7 +512,7 @@ accuracy at each depth plus exact@1 on leaves and ancestor@1 over the closure.
 - Stratify by purity and K; K ≤ 2 is largely unrecoverable.
 - Splits by dataset and donor, never by cluster.
 - Report the `pc_wilson`-only baseline alongside the model in every artifact.
-- Protocol as implemented in `train/m2_baseline.py`: leave-one-dataset-out over
+- Protocol as implemented in `train/m2_baseline.py`: leave-one-collection-out over
   the 12 datasets; rank only eligible candidates; average-rank ties; the truth
   counts as reached when any descendant leaf ranks; `exact@1` only on leaf
   truths; identical row sets for every scorer.
@@ -531,13 +565,14 @@ only: does the model rank better with more examples per tissue?
 
 - `pyproject.toml`: Python ≥3.13, one lock, `[dependency-groups].train` for
   scanpy + cellxgene-census.
-- `train/`: `m2_baseline.py` (panel -> feature table -> LODO NB/baseline) and
+- `train/`: `m2_baseline.py` (panel -> feature table -> collection-fold NB/baseline) and
   `m3_ranker.py` (conditional logit + conformal calibration + artifact writer);
   both run with `uv run python -m train.<script>` (runtime deps only).
   `train/.cache/` is gitignored. `prediction/train.py` (marker-based NB) was
   removed with the M2/M3 cutover.
 - `prediction/model.json`: artifact `version 2, kind: linear` — features,
-  weights, snapshot, cache provenance, LODO evaluation, conformal `q`.
+  weights, snapshot, cache provenance, leave-one-collection-out evaluation with
+  purity/depth strata, conformal `q`.
   `prediction/features.py::score_rows` computes every feature for both training
   and serving, so the two cannot diverge.
 - `space/`: the **serving** app (Streamlit). `app.py` imports
@@ -584,9 +619,9 @@ only: does the model rank better with more examples per tissue?
 |---|---|---|
 | M0 | repo/space setup | `uv sync` on 3.13; space builds; `/probe` reports limits |
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
-| M2 | baseline evaluation (done 2026-11-25) | 447 scored rows, 12 LODO folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
+| M2 | baseline evaluation (done 2026-11-25; re-run under collection folds 2026-12-11) | 447 scored rows, 11 collection folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
 | M2b | data-volume ablation | add datasets to grow trainable rows per tissue; report learning curves of ancestor@k / exact@1 vs rows per tissue for the quadratic and a tuned MLP (train-vs-test gap included), plus the capacity-matched control; no reference-coverage claim |
-| M3 | ranker + artifact + calibration (done 2026-12-10) | shipped the quadratic logit `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`: pooled 0.552 / 0.603 vs 0.517 / 0.549 (`pc_wilson`) and 0.536 / 0.590 (linear); paired linear→quadratic p = 0.076 ancestor@1 / 0.307 exact@1, nested 2-arm 0.547/0.592, 7/12 folds. Best/tied-best of nine model classes. Conformal q = 2.573 at 0.901; serve parity 24/24 |
+| M3 | ranker + artifact + calibration (done 2026-12-10; protocol switched 2026-12-11) | shipped the quadratic logit `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`: pooled 0.549 / 0.600 under leave-one-collection-out vs 0.517 / 0.549 (`pc_wilson`) and 0.536 / 0.590 (linear); paired linear→quadratic p = 0.076 ancestor@1 / 0.307 exact@1, nested 2-arm 0.547/0.592, 7/12 folds. Best/tied-best of nine model classes. Conformal q = 2.573 at 0.901; serve parity 24/24 |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 

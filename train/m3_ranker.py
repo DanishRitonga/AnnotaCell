@@ -25,7 +25,14 @@ from scipy.optimize import minimize
 
 from dataIngestion.client import CellxGeneClient
 from prediction.features import DEFAULT_MIN_PRESENT_FRAC
-from train.m2_baseline import CACHE, FEATURES, fold_metrics, leave_one_dataset_out
+from train.m2_baseline import (
+    CACHE,
+    FEATURES,
+    fold_metrics,
+    leave_one_fold_out,
+    pair_tables,
+    stratified,
+)
 
 
 def pack_groups(groups):
@@ -133,7 +140,7 @@ def fit_columns(packed, columns, lam: float = 1e-4) -> np.ndarray:
     return fit_conditional_logit((subset, Q, mask), lam=lam)
 
 
-def eligible_groups(table: pd.DataFrame, features: list[str]):
+def eligible_groups(table: pd.DataFrame, features: list[str], key: str = "collection"):
     """Per-row eligible candidate matrices and the uniform positive target."""
     groups = {}
     for rid, group in table.groupby("row"):
@@ -142,21 +149,21 @@ def eligible_groups(table: pd.DataFrame, features: list[str]):
             continue
         x = eligible[list(features)].to_numpy(dtype=float)
         q = eligible.y.to_numpy(dtype=float)
-        groups[rid] = (x, q / q.sum(), group.dataset.iloc[0], eligible.index)
+        groups[rid] = (x, q / q.sum(), group[key].iloc[0], eligible.index)
     return groups
 
 
-def score_folds(table: pd.DataFrame, features: list[str]):
-    groups = eligible_groups(table, features)
+def score_folds(table: pd.DataFrame, features: list[str], key: str = "collection"):
+    groups = eligible_groups(table, features, key)
     weights = []
     scores = pd.Series(np.nan, index=table.index)
-    for dataset in sorted(table.dataset.unique()):
-        train = [g[:2] for rid, g in groups.items() if g[2] != dataset]
+    for value in sorted(table[key].unique()):
+        train = [g[:2] for rid, g in groups.items() if g[2] != value]
         if not train:
             continue
         w = fit_conditional_logit(train)
-        weights.append(dict(dataset=dataset[:8], weights=[float(v) for v in w]))
-        test = table[(table.dataset == dataset) & table.eligible]
+        weights.append({key: value[:8], "weights": [float(v) for v in w]})
+        test = table[(table[key] == value) & table.eligible]
         for _rid, rows in test.groupby("row"):
             scores.loc[rows.index] = rows[list(features)].to_numpy(dtype=float) @ w
     return scores, weights
@@ -211,7 +218,8 @@ def calibration(scored: pd.DataFrame, coverage: float, min_rows: int = 20) -> di
 
 
 def write_artifact(table: pd.DataFrame, features: list[str], scored: pd.DataFrame,
-                   pooled: dict, coverage: float, db: str, path: Path) -> dict:
+                   pooled: dict, coverage: float, db: str, path: Path,
+                   folds: str = "collection") -> dict:
     groups = [group[:2] for group in eligible_groups(table, features).values()]
     if len(features) == 1:
         weights = np.ones(1)  # a single feature needs no fitted weight
@@ -240,10 +248,19 @@ def write_artifact(table: pd.DataFrame, features: list[str], scored: pd.DataFram
             "positives": int(table.y.sum()),
             "tissues": int(table.tissue.nunique()),
             "datasets": int(table.dataset.nunique()),
+            "collections": int(table.collection.nunique()),
         },
         "cache": cache,
         "calibration": calibration(scored, coverage),
-        "evaluation": {"protocol": "leave-one-dataset-out", "pooled": pooled},
+        "evaluation": {
+            "protocol": f"leave-one-{folds}-out",
+            "folds": int(scored[folds].nunique()),
+            "pooled": pooled,
+            "stratified": {
+                name: stratified(scored, column)
+                for name, column in (("logit", "score_logit"), ("nb", "score"), ("pc_wilson", "pc_wilson"))
+            },
+        },
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -254,28 +271,37 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="M3 conditional-logit ranker.")
     parser.add_argument("--db", default="cellxgene.sqlite")
     parser.add_argument("--features", default=",".join(FEATURES))
-    parser.add_argument("--panel", default="expression", choices=["expression", "intensity"])
+    parser.add_argument(
+        "--panel", default="expression", choices=["expression", "intensity", "both"]
+    )
+    parser.add_argument(
+        "--folds", default="collection", choices=("collection", "dataset"),
+        help="grouping key for the held-out folds (default: collection)",
+    )
     parser.add_argument("--table", help="pair table (default: the panel's cache)")
     parser.add_argument("--out", help="results path (default: the panel's cache)")
     parser.add_argument("--artifact", help="write the serve artifact (e.g. prediction/model.json)")
     parser.add_argument("--coverage", type=float, default=0.9, help="conformal target coverage")
     args = parser.parse_args()
     features = [f.strip() for f in args.features.split(",") if f.strip()]
-    suffix = "" if args.panel == "expression" else "-intensity"
+    suffix = {"expression": "", "intensity": "-intensity", "both": "-both"}[args.panel]
     table_path = Path(args.table) if args.table else CACHE / f"pairs{suffix}.parquet"
     out_path = Path(args.out) if args.out else CACHE / f"m3_results{suffix}.json"
 
-    table = pd.read_parquet(table_path)
+    if args.panel == "both":
+        table = pair_tables(["expression", "intensity"])
+    else:
+        table = pd.read_parquet(table_path)
     missing = [f for f in features if f not in table.columns]
     if missing:
         raise SystemExit(f"missing feature columns: {missing}; rebuild the pair table")
 
-    scored, _ = leave_one_dataset_out(table)
+    scored, _ = leave_one_fold_out(table, args.folds)
     if len(features) == 1:
-        weights = [{"dataset": "unit", "weights": [1.0]}]
+        weights = [{"collection": "unit", "weights": [1.0]}]
         scored["score_logit"] = table[features[0]].reindex(scored.index)
     else:
-        logit_scores, weights = score_folds(table, features)
+        logit_scores, weights = score_folds(table, features, args.folds)
         scored["score_logit"] = logit_scores.reindex(scored.index)
 
     pooled = {
@@ -284,13 +310,27 @@ def main() -> int:
         "pc_wilson": fold_metrics(scored, "pc_wilson"),
     }
     per_fold = []
-    for dataset in sorted(scored.dataset.unique()):
-        fold = {"dataset": dataset[:8]}
+    for value in sorted(scored[args.folds].unique()):
+        subset = scored[scored[args.folds] == value]
+        fold = {
+            args.folds: value[:8],
+            "datasets": int(subset.dataset.nunique()),
+        }
         for name, column in (("logit", "score_logit"), ("nb", "score"), ("pc_wilson", "pc_wilson")):
-            fold[name] = fold_metrics(scored[scored.dataset == dataset], column)
+            fold[name] = fold_metrics(subset, column)
         per_fold.append(fold)
 
-    results = {"features": features, "pooled": pooled, "folds": per_fold, "weights": weights}
+    stratified_scores = {
+        name: stratified(scored, column)
+        for name, column in (("logit", "score_logit"), ("nb", "score"), ("pc_wilson", "pc_wilson"))
+    }
+    results = {
+        "features": features,
+        "pooled": pooled,
+        "stratified": stratified_scores,
+        "folds": per_fold,
+        "weights": weights,
+    }
     out_path.write_text(json.dumps(results, indent=2) + "\n")
 
     print(f"features {features}")
@@ -307,7 +347,10 @@ def main() -> int:
         f"{f} {m:+.3f}±{s:.3f}" for f, m, s in zip(features, w.mean(axis=0), w.std(axis=0))
     ))
     if args.artifact:
-        payload = write_artifact(table, features, scored, pooled, args.coverage, args.db, Path(args.artifact))
+        payload = write_artifact(
+            table, features, scored, pooled, args.coverage, args.db,
+            Path(args.artifact), args.folds,
+        )
         cal = payload["calibration"]
         print(
             f"artifact {args.artifact}: weights {[round(w, 4) for w in payload['weights']]} "
