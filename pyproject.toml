@@ -19,6 +19,13 @@ dependencies = [
 ]
 
 [dependency-groups]
+# panel building (dataIngestion.panels) needs the AnnData stack; the runtime
+# prediction path does not.
+panels = [
+    "scanpy[leiden]>=1.13",
+    "anndata>=0.11",
+    "huggingface_hub>=0.27",
+]
 train = [
     "scanpy[leiden]>=1.13",
     "cellxgene-census>=1.18",

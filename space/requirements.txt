@@ -1,10 +1,5 @@
-fastapi>=0.115
-uvicorn[standard]>=0.30
+streamlit>=1.40
 requests>=2.32
-anndata>=0.11
-scanpy[leiden]>=1.13
+pydantic>=2.8
+numpy>=2.0
 cellxgene-ontology-guide>=1.11.1
-pandas>=2.2
-numpy>=2.2
-huggingface_hub>=0.27
-psutil>=6

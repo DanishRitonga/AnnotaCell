@@ -1,4 +1,8 @@
-"""Upload the space/ folder to the Hugging Face Space repo.
+"""Upload the serving Space payload to the Hugging Face Space repo.
+
+The payload is `space/` (Streamlit app, Dockerfile, requirements) plus the local
+`prediction/` and `dataIngestion/` packages the app imports, staged together so
+the flat Space repo is self-contained.
 
 Two transports:
 
@@ -99,6 +103,35 @@ def mirror(src: Path, dst: Path) -> None:
     )
 
 
+def stage(root: Path, folder: Path) -> Path:
+    """Build the Space payload: space/ plus the local packages its app imports.
+
+    The Space repo is flat, so ``prediction/`` and ``dataIngestion/`` must sit
+    next to ``app.py`` for the imports to resolve there.
+    """
+    staging = Path(tempfile.mkdtemp(prefix="annotacell-space-"))
+    for child in folder.iterdir():
+        if child.name == "__pycache__":
+            continue
+        target = staging / child.name
+        if child.is_dir():
+            shutil.copytree(child, target)
+        else:
+            shutil.copy2(child, target)
+    for package in ("prediction", "dataIngestion"):
+        source = root / package
+        if not source.is_dir():
+            continue
+        shutil.copytree(
+            source,
+            staging / package,
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "*.pyc", "*.ipynb", ".cache", "cellxgene.sqlite"
+            ),
+        )
+    return staging
+
+
 def upload_ssh(space: str, folder: Path, reason: str) -> int:
     remote = f"git@hf.co:spaces/{space}"
     env = os.environ.copy()
@@ -197,6 +230,8 @@ def main() -> int:
     if not folder.is_dir():
         print(f"error: {folder} is not a directory", file=sys.stderr)
         return 2
+    staged = stage(root, folder)
+    folder = staged
 
     files = sorted(
         path.relative_to(folder)
@@ -208,22 +243,27 @@ def main() -> int:
         and ".git" not in path.parts
     )
     print(f"transport: {transport}")
+    print(f"payload: {folder}")
     print(f"space files: {len(files)}")
     for path in files:
         print(f"  {path}")
 
     if args.dry_run:
         print("dry run: nothing uploaded")
+        shutil.rmtree(folder, ignore_errors=True)
         return 0
     if not space:
         print("error: set HF_SPACE in the environment or .env.hf", file=sys.stderr)
         return 2
-    if transport == "ssh":
-        return upload_ssh(space, folder, args.reason)
-    if not token:
-        print("error: api transport requires HF_TOKEN", file=sys.stderr)
-        return 2
-    return upload_api(space, token, folder, args.reason)
+    try:
+        if transport == "ssh":
+            return upload_ssh(space, folder, args.reason)
+        if not token:
+            print("error: api transport requires HF_TOKEN", file=sys.stderr)
+            return 2
+        return upload_api(space, token, folder, args.reason)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":

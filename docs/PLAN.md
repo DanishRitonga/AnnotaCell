@@ -68,7 +68,7 @@ Pipeline per dataset:
    `integrated_snn_res.0.1`, `leiden`, else cell type);
 5. cap at 2,000 cells per cluster;
 6. normalize/log1p, Wilcoxon one-vs-rest; drop the ribosome/mitochondrion
-   blacklist (`space/marker_gene_blacklist.json`), keep `logfc >= 0.5`,
+   blacklist (`dataIngestion/marker_gene_blacklist.json`), keep `logfc >= 0.5`,
    `nnz >= min(25, n_cells)`, `pct_group >= 0.1`, `pct_rest <= 0.5`, take the
    top `k` by `logfc`;
 7. map cells to coarse tissues through the ontology (CLO/UBERON ancestor
@@ -88,11 +88,21 @@ rebuilt with the detection-aware selection on 2026-11-24; the audit passes
 (no join/ID/rank/threshold failures), labels are all CL ids, and cache
 coverage on the four label-mapped tissues is 69–86%.
 
-The Space code is `space/` (`app.py`, `Dockerfile`, `requirements.txt`,
-`README.md`). `/inspect` reports the h5ad structure (obs/var columns, raw vs X,
-integer sample, group candidates, labels) before any build. `/build` starts a
-background job; `/jobs/{id}` polls it. One build at a time; 2 vCPU/16 GB is
-protected by the per-cluster cap.
+The builder is `dataIngestion/panels.py`, run locally (no Space, no census
+call): it hits the curation API for the asset URL, streams the H5AD straight
+from `datasets.cellxgene.cziscience.com`, and writes the same artifacts. The
+CLI covers the old endpoints:
+
+    uv run --group panels python -m dataIngestion.panels datasets
+    uv run --group panels python -m dataIngestion.panels inspect --id <dataset-id>
+    uv run --group panels python -m dataIngestion.panels build --id <dataset-id> --panel intensity
+    uv run --group panels python -m dataIngestion.panels build-all --resume
+
+`inspect` reports the h5ad structure (obs/var columns, raw vs X, integer sample,
+group candidates, labels) before any build. Builds run one at a time and are
+protected by the per-cluster cap (2,000 cells), which keeps the peak at 7.6-13
+GB for the 1M-cell extremes. `HF_TOKEN`/`HF_DATASET` enable the upload; without
+them the artifacts stay under `<work>/<panel-root>/`.
 
 ### Batches
 
@@ -126,7 +136,8 @@ terms `/query` accepts, so they are dropped and counted in `unmapped_cells`.
 Labels carry `cluster,tissue_id,tissue_name,label_id,label_name,n_majority,n_total,purity`
 and panels `cluster,gene,symbol,score,logfc,pct_group,pct_rest,rank`; per-cluster
 rows range 1–20. Thin clusters (3–4 genes) are kept for the training filter.
-`scripts/build_all.py --resume`/`--force` is the resumable driver.
+`python -m dataIngestion.panels build-all --resume` is the resumable driver
+(`--only`, `--force`, `--panel`), and it runs in-process instead of over HTTP.
 
 Skip on the Space: Tabula Sapiens `53d208b0` (1.14M / 45 GB), blood eQTL
 `3faad104` (1.25M), breast `55003f67` (2.13M), immune `fd072bc3` (908k),
@@ -523,20 +534,32 @@ only: does the model rank better with more examples per tissue?
   weights, snapshot, cache provenance, LODO evaluation, conformal `q`.
   `prediction/features.py::score_rows` computes every feature for both training
   and serving, so the two cannot diverge.
-- `space/`: the Docker Space service. One sync path:
+- `space/`: the **serving** app (Streamlit). `app.py` imports
+  `prediction/` and `dataIngestion/`, takes a tissue plus marker genes, and
+  renders the ranked list, the calibrated set and its LCA, lineage support,
+  competing lineages and optional `/markers` verification. It needs the pinned
+  SQLite cache, provided with `CELLXGENE_DB` (file) or `CELLXGENE_DB_URL`
+  (download); it never writes expression. `Dockerfile` runs
+  `streamlit run app.py --server.port=7860`.
+- `scripts/sync_space.py`: uploads `space/` **plus** the `prediction/` and
+  `dataIngestion/` packages (the Space repo is flat, so the imports must sit
+  beside `app.py`). One sync path:
   - **local**: `scripts/install_hooks.sh` installs a post-commit hook; every
-    commit on `main` that touches `space/` uploads it to the Space via
+    commit on `main` that touches `space/` uploads it via
     `scripts/sync_space.py`. No push to GitHub is required. SSH is the default
-    transport; it clones `git@hf.co:spaces/<HF_SPACE>`, mirrors `space/`,
-    commits and pushes. Credentials come from `.env.hf` (gitignored) or the
-    environment; only `HF_SPACE` is required for SSH. There is no GitHub
+    transport; it clones `git@hf.co:spaces/<HF_SPACE>`, mirrors the staged
+    payload, commits and pushes. Credentials come from `.env.hf` (gitignored) or
+    the environment; only `HF_SPACE` is required for SSH. There is no GitHub
     Actions workflow.
 - Required configuration:
-  - local `.env.hf` with `HF_SPACE`; `HF_TOKEN` only for `HF_TRANSPORT=api`;
-  - Space secrets `HF_TOKEN`, `HF_DATASET`, optional `HF_DATASET_PRIVATE`,
-    optional `BUILD_TOKEN`.
-- `scripts/build_all.py`: resumable panel-batch driver (`--resume`, `--only`,
-  `--k`, `--cap`); reads `/datasets`, skips existing manifests, records failures.
+  - panel builds: `HF_TOKEN` + `HF_DATASET` (`HF_DATASET_PRIVATE=1`) to publish,
+    optional `ANNOTACELL_WORK` for the scratch root (default `/tmp/annotacell`);
+  - serving Space: `CELLXGENE_DB` (and/or `CELLXGENE_DB_URL`), optional
+    `ANNOTACELL_MODEL`;
+  - sync: `.env.hf` with `HF_SPACE`; `HF_TOKEN` only for `HF_TRANSPORT=api`.
+- `dataIngestion/panels.py`: the local builder (`datasets`, `inspect`, `build`,
+  `build-all`); the heavy AnnData stack lives in the `panels` dependency group,
+  so the prediction runtime stays light.
 - `space/` is not a uv project; it builds from its own Dockerfile.
 
 ## 9. Milestones

@@ -5,17 +5,22 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OMP_NUM_THREADS=2 \
     OPENBLAS_NUM_THREADS=2 \
     MKL_NUM_THREADS=2 \
-    NUMBA_NUM_THREADS=2
+    STREAMLIT_SERVER_HEADLESS=true \
+    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
+    CELLXGENE_DB=/data/cellxgene.sqlite
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+# Sync includes the local packages the app imports: prediction/ and dataIngestion/
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY app.py marker_gene_blacklist.json ./
+COPY . .
+RUN mkdir -p /data
 
 EXPOSE 7860
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "7860"]
+HEALTHCHECK CMD curl -fsS http://localhost:7860/_stcore/health || exit 1
+CMD ["streamlit", "run", "app.py", "--server.port=7860", "--server.address=0.0.0.0"]
