@@ -111,7 +111,7 @@ Indexes: `idx_cell_name`, `idx_tissue_name`, `idx_gene_name`,
 `idx_expression_gene (gene_id, snapshot_id)`,
 `idx_expression_snapshot (snapshot_id)`, `idx_marker_snapshot (snapshot_id)`.
 
-`meta` keys:
+- `meta` keys:
 
 | key | value |
 |---|---|
@@ -192,8 +192,11 @@ Fields include `dataset_id`, `title`, `asset_url`, `cell_count`,
 `created_at`, and `tissues[]` with `hf_path`, `path`, `slug`, `tissue_id`,
 `tissue_name`, `n_cells`, `n_clusters`, `panel_rows`, `uploaded`.
 
-`group_col: null` means the group was the label column itself, so `cluster`
-equals the cell-type id and every group is pure by construction.
+`group_col` records the grouping column actually used; for a multi-tissue
+dataset the root manifest carries the resolved column (the per-tissue manifests
+are authoritative when they differ), and `null` means the group was the label
+column itself, so `cluster` equals the cell-type id and every group is pure by
+construction.
 
 ## 4. Gene alias index (`dataIngestion/gene_aliases.json`)
 
@@ -205,7 +208,7 @@ the cache's gene vocabulary.
   "source": "HGNC complete set",
   "url": "https://storage.googleapis.com/.../hgnc_complete_set.txt",
   "generated": "2026-12-11",
-  "genes": 42036,
+  "genes": 42040,
   "aliases": {
     "BCMA": ["ENSG00000048462"],
     "A1": ["ENSG00000033627", "ENSG00000035928", "ENSG00000049541", "ENSG00000163918"]
@@ -224,35 +227,36 @@ single candidate present in the vocabulary. 56,016 aliases, 54,392 unique,
   "version": 2,
   "kind": "linear",
   "features": ["pc_rel", "me_rel", "pc_sq", "me_sq", "pc_me"],
-  "weights": [5.114, 22.873, -5.881, -12.725, 6.891],
+  "weights": [5.070, 22.955, -5.818, -12.781, 6.881],
   "min_present_frac": 0.6,
   "snapshot_id": "1762972271",
   "trained_on": {
-    "rows": 1182, "groups": 921, "pairs": 76530, "positives": 2263,
+    "rows": 1182, "groups": 924, "pairs": 76530, "positives": 2263,
     "tissues": 18, "datasets": 12, "collections": 11
   },
   "cache": {"genes": 6331, "expression_rows": 26913571, "pairs": 6712},
   "calibration": {
     "coverage": 0.9,
     "method": "split-conformal on the out-of-fold score margin",
-    "global_q": 2.573,
-    "global_rows": 921,
-    "global_empirical_coverage": 0.901,
+    "global_q": 2.574,
+    "global_rows": 924,
+    "global_empirical_coverage": 0.902,
     "min_rows_per_tissue": 20,
-    "per_tissue": { "UBERON:0000310": {"q": 5.281, "rows": 46} }
+    "per_tissue": { "UBERON:0000310": {"q": 5.268, "rows": 46} }
   },
   "evaluation": {
     "protocol": "leave-one-collection-out",
     "folds": 11,
-    "pooled": {"logit": {"rows": 921, "ancestor_top1": 0.549, "...": "..."}},
+    "pooled": {"logit": {"rows": 924, "ancestor_top1": 0.549, "...": "..."}},
     "stratified": {"logit": {"kind": {}, "purity": {}, "closure_depth": {}}}
   },
-  "created_at": "2026-12-11T15:40:55Z"
+  "created_at": "2026-12-12T04:45:03Z"
 }
 ```
 
 `features` and `weights` are positional: score = Σ w_i · x_i. The predictor
-reads only `weights`, `features`, `min_present_frac` and `calibration`.
+reads `kind`, `features`, `weights`, `min_present_frac`, `snapshot_id` (for the
+training/cache mismatch warning) and `calibration`.
 
 ## 6. Prediction results (`prediction/schemas.py`)
 
@@ -272,7 +276,7 @@ app and any external caller.
 | `snapshot_id` | str? | snapshot used |
 | `min_present` | int | gate threshold |
 | `n_candidates`, `n_eligible` | int | candidate counts |
-| `gate_relaxed` | bool | true when nothing passed the gate |
+| `gate_relaxed` | bool | true when the nominal gate was clamped to the best attainable coverage |
 | `predictions` | list[Prediction] | ranked, length `top_n` |
 | `set_cell_ids`, `set_node_id`, `set_node_name`, `set_coverage` | | calibrated set and its LCA |
 | `lineage` | list[LineagePrediction] | root-first chain |
@@ -314,7 +318,7 @@ gene universe, `evidence[]` with per gene `gene_id`, `gene_symbol`, `in_markers`
 
 | variable | consumer | meaning |
 |---|---|---|
-| `CELLXGENE_DB` | client, app, trainer | path to the SQLite cache |
+| `CELLXGENE_DB` | app, `fetch_cache.py` | path to the SQLite cache; the trainers take `--db` (default `cellxgene.sqlite`) |
 | `read_only` (constructor) | app | serving opens `mode=ro`, skips DDL/migrations, never fetches or writes markers |
 | `CELLXGENE_DB_URL` | app, `fetch_cache.py` | URL to download the cache when absent |
 | `ANNOTACELL_MODEL` | app | path to `model.json` (default: beside the app) |

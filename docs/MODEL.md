@@ -19,9 +19,13 @@ aggregates, not a cell type's own profile.
 
 For each candidate `c` and the input genes `G` that `c` expresses:
 
-- `n_present(c)` = |genes of `G` present in `t` that `c` has a row for|
+- `n_present(c)` = |genes of `G` that `c` has a row for|
+- only genes some candidate can express enter the denominator: `|G|` excludes
+  genes that appear only on internal/rollup terms
 - the gate marks `c` eligible when `n_present(c) >= min_present`, with
-  `min_present = max(1, ceil(0.6 * |G|))` (relaxed when no candidate passes)
+  `min_present = min(max(1, ceil(0.6 * |G|)), best attainable n_present)`. The
+  clamp keeps the shortlist non-empty when gene patterns are disjoint;
+  `gate_relaxed` reports that the nominal threshold was lowered.
 
 Candidates are ranked by a linear score over five features, and the top `k`
 are returned with the calibrated set described in §4.
@@ -64,11 +68,11 @@ of the positive candidate under the row's softmax.
 Shipped weights (`prediction/model.json`, fit on all 1,182 rows):
 
 ```
-pc_rel  5.114
-me_rel 22.873
-pc_sq  -5.881
-me_sq -12.725
-pc_me   6.891
+pc_rel  5.070
+me_rel 22.955
+pc_sq  -5.818
+me_sq -12.781
+pc_me   6.881
 ```
 
 `me_rel` dominates. The positive quadratic weights mean intensity saturates; the
@@ -91,7 +95,7 @@ Split-conformal calibration fits a threshold `q` on out-of-fold score margins
 within `q` of the top eligible score; `set_coverage` is the nominal coverage
 (90%), and `set_node_name` is the lowest common ancestor of the set.
 
-- `q = 2.573` pooled, empirical coverage 0.901 on 921 out-of-fold rows.
+- `q = 2.574` pooled, empirical coverage 0.902 on 924 out-of-fold rows.
 - Per-tissue `q` is used when a tissue has at least 20 calibration rows
   (13 of 18 tissues); otherwise the pooled `q` applies. Keys are tissue ids, so
   a tissue absent from the artifact falls back cleanly.
@@ -125,48 +129,50 @@ so holding out one while the sibling trained would leak processing across the
 fold. The pool is 12 datasets over 11 collections.
 
 The split key can be changed with `--folds dataset` to reproduce older numbers;
-the key change alone moves the shipped model by three rows (0.552 → 0.549
-ancestor@1, 0.603 → 0.600 exact@1).
+the key change alone moves the shipped model by one row (0.550 → 0.549
+ancestor@1, 0.599 → 0.597 exact@1).
 
 Rows are `(cluster, candidate)` pairs built from the panels (see
 [PIPELINE.md](PIPELINE.md) §3). 1,182 rows → 206 unreachable (no positive among
-the tissue's candidates) → 55 without a usable ranking → **921 scored**, 76,530
-pairs, 2,263 positives, 44,064 eligible. Metrics are rank-based: `ancestor@k`
-counts the best positive candidate ranked at `k`; `exact@1` is defined only for
-leaf truths (463 rows), since a parent label is never a candidate.
+the tissue's candidates) → 52 without a usable ranking → **924 scored**, 76,530
+pairs, 2,263 positives, 44,198 eligible. Training and serving use the same
+candidate-scoped gate, so the calibration and evaluation pools are the ones the
+app sees. Metrics are rank-based: `ancestor@k` counts the best positive
+candidate ranked at `k`; `exact@1` is defined only for leaf truths (464 rows),
+since a parent label is never a candidate.
 
 ### Shipped model
 
 | metric | value |
 |---|---|
-| ancestor@1 / @3 / @5 | 0.549 / 0.768 / 0.840 |
+| ancestor@1 / @3 / @5 | 0.549 / 0.768 / 0.841 |
 | ancestor MRR / median rank | 0.680 / 1 |
-| exact@1 (463 leaf rows) | 0.600 |
-| conformal coverage at 90% | 0.901 |
+| exact@1 (464 leaf rows) | 0.597 |
+| conformal coverage at 90% | 0.902 |
 
 ### Baselines (same folds, same rows)
 
 | scorer | ancestor@1 | exact@1 |
 |---|---:|---:|
-| logit quadratic (shipped) | **0.549** | **0.600** |
+| logit quadratic (shipped) | **0.549** | **0.597** |
 | fixed linear, 2 features | 0.536 | 0.590 |
-| GaussianNB, 3 features | 0.519 | 0.553 |
-| `pc_wilson` alone | 0.517 | 0.549 |
+| GaussianNB, 3 features | 0.519 | 0.554 |
+| `pc_wilson` alone | 0.517 | 0.550 |
 
 ### Stratified (shipped model, from `prediction/model.json`)
 
 | slice | rows | ancestor@1 | ancestor@5 | exact@1 |
 |---|---:|---:|---:|---:|
-| all scored | 921 | 0.549 | 0.840 | 0.600 |
-| leaf labels | 463 | 0.600 | 0.901 | 0.600 |
-| parent labels | 458 | 0.498 | 0.779 | — |
+| all scored | 924 | 0.549 | 0.841 | 0.597 |
+| leaf labels | 464 | 0.597 | 0.901 | 0.597 |
+| parent labels | 460 | 0.500 | 0.780 | — |
 | purity < 0.80 | 88 | 0.273 | 0.580 | 0.400 |
 | purity 0.80–0.90 | 52 | 0.462 | 0.731 | 0.500 |
 | purity 0.90–0.99 | 152 | 0.717 | 0.921 | 0.793 |
-| purity ≥ 0.99 | 629 | 0.555 | 0.866 | 0.596 |
+| purity ≥ 0.99 | 632 | 0.554 | 0.867 | 0.591 |
 | label closure size 1–2 | 24 | 0.833 | 0.917 | — |
 | label closure size 3–4 | 95 | 0.695 | 0.958 | 1.000 |
-| label closure size 5+ | 802 | 0.524 | 0.824 | 0.595 |
+| label closure size 5+ | 805 | 0.523 | 0.825 | 0.592 |
 
 Reading: label depth (ancestor-closure size, the `closure_depth` stratum in the
 artifact) is the dominant error axis (0.833 → 0.524), and mixed clusters

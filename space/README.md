@@ -57,5 +57,6 @@ Set the Space variables `CELLXGENE_DB` and (optionally) `CELLXGENE_DB_URL`, plus
 ## Panels and training
 
 - panels: `python -m dataIngestion.panels build-all --resume` (run it with `uv run --group panels`)
-- training: `python -m train.m2_baseline`, `python -m train.m3_ranker`
-- results: `train/results/`
+- training: `python -m train.m2_baseline --panel both` then
+  `python -m train.m3_ranker --panel both --features pc_rel,me_rel,pc_sq,me_sq,pc_me --artifact prediction/model.json`
+- metrics: `train/.cache/`; exploratory grids: `train/results/`

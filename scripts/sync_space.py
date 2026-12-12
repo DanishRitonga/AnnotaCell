@@ -110,13 +110,16 @@ def stage(root: Path, folder: Path) -> Path:
     next to ``app.py`` for the imports to resolve there.
     """
     staging = Path(tempfile.mkdtemp(prefix="annotacell-space-"))
+    space_ignore = shutil.ignore_patterns(
+        "__pycache__", "*.pyc", "*.sqlite", "*.sqlite.part", "*.ipynb", ".venv"
+    )
     for child in folder.iterdir():
         if child.name == "__pycache__":
             continue
         target = staging / child.name
         if child.is_dir():
-            shutil.copytree(child, target)
-        else:
+            shutil.copytree(child, target, ignore=space_ignore)
+        elif not child.name.endswith((".sqlite", ".sqlite.part", ".part", ".pyc", ".ipynb")):
             shutil.copy2(child, target)
     for package in ("prediction", "dataIngestion"):
         source = root / package
@@ -130,6 +133,7 @@ def stage(root: Path, folder: Path) -> Path:
             ignore=shutil.ignore_patterns(
                 "__pycache__", "*.pyc", "*.ipynb", ".cache", "cellxgene*.sqlite",
                 "ontology_index.json", "panels.py", "dataIngestion.py",
+                "marker_gene_blacklist.json",
             ),
         )
     return staging
@@ -205,6 +209,9 @@ def upload_api(space: str, token: str, folder: Path, reason: str) -> int:
         repo_type="space",
         commit_message=f"Sync space: {reason}",
         ignore_patterns=["__pycache__/*", "*.pyc", ".venv/*", ".git/*"],
+        # The SSH path mirrors with rsync --delete; without this the API path
+        # only adds, so files removed from the payload survive on the Space.
+        delete_patterns=["*"],
     )
     url = getattr(commit, "commit_url", None) or getattr(commit, "pr_url", None)
     print(f"uploaded to {space}" + (f" ({url})" if url else ""))

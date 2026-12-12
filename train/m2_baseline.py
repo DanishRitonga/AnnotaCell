@@ -40,6 +40,10 @@ ZERO = (0.0, 0.0, 0.0)
 
 PANEL_ROOTS = {"expression": "panels", "intensity": "panels-intensity"}
 
+# Columns every pair table must carry; older caches are rebuilt instead of
+# crashing later in `stratified`.
+REQUIRED_TABLE_COLUMNS = ("closure_depth", "collection", "purity", "kind")
+
 PURITY_BANDS = (
     (0.0, 0.8, "<0.80"),
     (0.8, 0.9, "0.80-0.90"),
@@ -121,15 +125,15 @@ def load_panels(repo: str = REPO, root: str = "panels") -> pd.DataFrame:
     return frame
 
 
-def global_gmax(con: sqlite3.Connection) -> dict[str, float]:
+def global_gmax(con: sqlite3.Connection, snapshot=None) -> dict[str, float]:
     """Per-gene peak `me` over every tissue and cell type (serve-time semantics)."""
-    return {
-        gene: peak
-        for gene, peak in con.execute(
-            "SELECT gene_id, MAX(me) FROM expression WHERE me IS NOT NULL GROUP BY gene_id"
-        )
-        if peak
-    }
+    sql = "SELECT gene_id, MAX(me) FROM expression WHERE me IS NOT NULL"
+    params: tuple = ()
+    if snapshot is not None:
+        sql += " AND snapshot_id = ?"
+        params = (snapshot,)
+    sql += " GROUP BY gene_id"
+    return {gene: peak for gene, peak in con.execute(sql, params) if peak}
 
 
 def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connection, gmax):
@@ -163,11 +167,9 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
         genes = [gene for gene in row.genes if gene in known]
         if not genes:
             continue
-        k = len(genes)
-        gate = minimum_present(k)
         query = (
             "SELECT gene_id, cell_id, me, n, pc FROM expression "
-            f"WHERE tissue_id = ? AND gene_id IN ({','.join('?' * k)})"
+            f"WHERE tissue_id = ? AND gene_id IN ({','.join('?' * len(genes))})"
         )
         params: list = [row.tissue, *genes]
         if snapshot is not None:
@@ -178,8 +180,19 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
             if cell in candidates:
                 by_cell[cell].append((gene, cell, me, n, pc))
 
+        # Serve-time gate: only genes a candidate can express count, and the
+        # threshold is clamped to the best attainable coverage. Training and
+        # serving must select the same eligible pool.
+        present = sorted({item[0] for items in by_cell.values() for item in items})
+        if not present:
+            continue
+        k = len(present)
+        gate = minimum_present(k)
         flat = [item for items in by_cell.values() for item in items]
-        features = score_rows(flat, genes, gmax) if flat else {}
+        features = score_rows(flat, present, gmax) if flat else {}
+        if not features:
+            continue
+        gate = min(gate, max(feature.n_present for feature in features.values()))
         log_pc: dict[str, float] = {}
         for cell, items in by_cell.items():
             valid = [pc for _g, _c, _me, n, pc in items if pc and pc > 0 and n and n > 0]
@@ -313,8 +326,11 @@ def panel_table(panel: str, args) -> pd.DataFrame:
     table_path = CACHE / f"pairs{suffix}.parquet"
     if table_path.exists() and not args.rebuild:
         table = pd.read_parquet(table_path)
-        print(f"loaded {len(table)} pairs from {table_path}")
-        return table
+        missing = [c for c in REQUIRED_TABLE_COLUMNS if c not in table.columns]
+        if not missing:
+            print(f"loaded {len(table)} pairs from {table_path}")
+            return table
+        print(f"cached {table_path} predates {missing}; rebuilding")
     con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
     client = CellxGeneClient(args.db)
     panels_path = CACHE / f"panels{suffix}.parquet"
@@ -324,7 +340,7 @@ def panel_table(panel: str, args) -> pd.DataFrame:
         rows = load_panels(args.repo, PANEL_ROOTS[panel])
         rows.to_parquet(panels_path)
     print(f"panels: {len(rows)} rows over {rows.dataset.nunique()} datasets")
-    gmax = global_gmax(con)
+    gmax = global_gmax(con, client.snapshot_id())
     print(f"gmax: {len(gmax)} genes")
     table = build_table(rows, client, con, gmax)
     table.to_parquet(table_path)

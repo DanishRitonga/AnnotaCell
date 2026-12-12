@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -39,6 +40,7 @@ from fetch_cache import fetch
 from prediction import CellTypePredictor, MarkerVerifier
 
 HERE = _HERE
+_GENE_SPLIT = re.compile(r"[,;\s]+")
 
 
 def _pick(env: str, relative: str, fallback: Path) -> Path:
@@ -64,8 +66,7 @@ SAMPLE_GENES = "MZB1, JCHAIN, IGHG1, IGHG2, DERL3, TNFRSF17"
 
 def parse_genes(text: str) -> list[str]:
     """Split free text on commas, semicolons and whitespace; drop duplicates."""
-    cleaned = text.replace(";", ",").replace("\n", ",")
-    genes = [item.strip() for item in cleaned.split(",") if item.strip()]
+    genes = [item.strip() for item in _GENE_SPLIT.split(text) if item.strip()]
     return list(dict.fromkeys(genes))
 
 
@@ -245,7 +246,8 @@ def main() -> None:
 
     if result.gate_relaxed:
         st.warning(
-            "No candidate cleared the presence gate; the ranking is shown with the gate relaxed."
+            "The presence gate was relaxed to the best attainable gene coverage "
+            "so the shortlist is not empty."
         )
     if result.uncached_genes:
         st.warning(
@@ -303,6 +305,26 @@ def main() -> None:
                 MarkerVerifier(get_client(str(DEFAULT_DB), DEFAULT_DB_URL)).verify(result)
                 st.subheader("Marker verification")
                 st.dataframe(verification_frame(result), hide_index=True, use_container_width=True)
+                evidence = result.predictions[0].verification.evidence if result.predictions else []
+                if evidence:
+                    with st.expander("Per-gene evidence (top ranked type)", expanded=False):
+                        st.dataframe(
+                            pd.DataFrame(
+                                [
+                                    {
+                                        "gene": item.gene_symbol or item.gene_id,
+                                        "in markers": item.in_markers,
+                                        "marker rank": item.rank,
+                                        "marker score": None
+                                        if item.marker_score is None
+                                        else round(item.marker_score, 2),
+                                    }
+                                    for item in evidence
+                                ]
+                            ),
+                            hide_index=True,
+                            use_container_width=True,
+                        )
                 st.caption(
                     "Annotates only: coverage is the share of input genes that are markers; "
                     "enrichment and p compare against a random draw from the tissue's genes."

@@ -60,7 +60,10 @@ Rules:
 
 Measured profile: **2 vCPU, 16 GB RAM**, 474 GB free disk, ~225 MB/s to the
 CELLxGENE CDN, ~68 ms RTT to Census `us-west-2`, ~21 ms TLS to the H5AD host.
-Colab is 46–116 MB/s; local is 0.6–1.3 MB/s. All ingestion runs in the Space.
+Colab is 46–116 MB/s; local is 0.6–1.3 MB/s. This profile is historical: panel
+building was later moved off the Space to `dataIngestion/panels.py` and runs
+locally (see [PIPELINE.md](PIPELINE.md) §1); no ingestion happens in the Space
+now.
 
 Pipeline per dataset:
 
@@ -161,12 +164,13 @@ and serve training diversity plus `/markers` coverage.
 Shipped (2026-12-10): a linear ranker over five features — `pc_rel`, `me_rel`
 and their quadratic expansion (`pc_sq`, `me_sq`, `pc_me`) — with a
 split-conformal set. `prediction/model.json` is `kind: linear`, weights
-5.11 / 22.87 / −5.88 / −12.73 / 6.89, conformal q = 2.573 at 0.901 coverage.
-Pooled leave-one-collection-out 0.549 ancestor@1 / 0.600 exact@1 vs 0.536 /
-0.590 for the two-feature arm and 0.517 / 0.549 for `pc_wilson`. The quadratic
+5.07 / 22.96 / −5.82 / −12.78 / 6.88, conformal q = 2.574 at 0.902 coverage.
+Pooled leave-one-collection-out 0.549 ancestor@1 / 0.597 exact@1 vs 0.536 /
+0.590 for the two-feature arm and 0.517 / 0.550 for `pc_wilson`. The quadratic
 term is a weak but consistent gain (paired ancestor@1 +34/−20, p = 0.076; 7 of 12
 datasets up), and it was the best of nine model classes tested on identical
-folds. It is trained on the union of both panel families (expression +
+folds. The artifact was refit on 2026-12-12 when training and serving were given
+the same candidate-scoped gate; the pre-refit numbers above differ by ≤0.003. It is trained on the union of both panel families (expression +
 intensity), leave-one-collection-out, so a collection's datasets and panels are
 always held out together.
 
@@ -175,25 +179,25 @@ collection (`854c0855`, the HCA harmonization umbrella) contributes two
 datasets — skeletal muscle and pancreas — and separating them would hold out one
 while its sibling stayed in training. The pool is 12 datasets over 11
 collections, with disjoint donors (32 vs 20, intersection empty). Switching the
-key moved ancestor@1 from 0.552 to 0.549 and exact@1 from 0.603 to 0.600 (three
-rows), so the earlier numbers were not inflated by same-sample splitting; the
-pool simply had one collection spanning two datasets. `--folds dataset`
-reproduces the old key.
+key moves ancestor@1 from 0.550 to 0.549 and exact@1 from 0.599 to 0.597 (one
+row each), so the earlier numbers were not inflated by same-sample splitting;
+the pool simply had one collection spanning two datasets. `--folds dataset`
+reproduces the dataset key.
 
 **Stratified (shipped logit, from `model.json`).**
 
 | slice | rows | ancestor@1 | ancestor@5 | exact@1 |
 |---|---:|---:|---:|---:|
-| all scored | 921 | 0.549 | 0.840 | 0.600 |
-| leaf labels | 463 | 0.600 | 0.901 | 0.600 |
-| parent labels | 458 | 0.498 | 0.779 | — |
+| all scored | 924 | 0.549 | 0.841 | 0.597 |
+| leaf labels | 464 | 0.597 | 0.901 | 0.597 |
+| parent labels | 460 | 0.500 | 0.780 | — |
 | purity < 0.80 | 88 | 0.273 | 0.580 | 0.400 |
 | purity 0.80–0.90 | 52 | 0.462 | 0.731 | 0.500 |
 | purity 0.90–0.99 | 152 | 0.717 | 0.921 | 0.793 |
-| purity ≥ 0.99 | 629 | 0.555 | 0.866 | 0.596 |
-| label depth 1–2 | 24 | 0.833 | 0.917 | — |
-| label depth 3–4 | 95 | 0.695 | 0.958 | 1.000 |
-| label depth 5+ | 802 | 0.524 | 0.824 | 0.595 |
+| purity ≥ 0.99 | 632 | 0.554 | 0.867 | 0.591 |
+| label closure size 1–2 | 24 | 0.833 | 0.917 | — |
+| label closure size 3–4 | 95 | 0.695 | 0.958 | 1.000 |
+| label closure size 5+ | 805 | 0.523 | 0.825 | 0.592 |
 
 206 rows are unreachable (no positive among the tissue's candidates) and are
 excluded from scoring. Depth is the ontology depth of the truth label; exact@1
@@ -274,13 +278,14 @@ selection over all 298: ancestor@1 0.516, exact@1 0.577 vs 0.517 / 0.549
 (paired p = 1.00 / 0.124), and all 12 folds chose a different arm. The
 exact@1 difference is directionally positive but not significant.
 
-**Conclusion: at 921 scored rows the search is noise-dominated.** No arm is
-supported beyond the baseline or beyond a-priori reasoning, so the shipped model
-is the a-priori two-feature arm `{pc_rel, me_rel}` (0.536/0.590, exact@1 p =
-0.025 vs baseline). The full grids stand as the evidence; do not re-run arm
-selection until there are materially more rows per tissue (M2b). The best-arm
-numbers (0.572/0.633) are recorded only as an upper bound conditional on
-selection, not as a result.
+**Conclusion: at ~920 scored rows the search is noise-dominated.** No arm is
+supported beyond the baseline or beyond a-priori reasoning, so the arm that
+shipped at that time was the a-priori two-feature `{pc_rel, me_rel}`
+(0.536/0.590, exact@1 p = 0.025 vs baseline); the degree-2 grid superseded it
+later (see the quadratic section and [MODEL.md](MODEL.md) §3). The full grids
+stand as the evidence; do not re-run arm selection until there are materially
+more rows per tissue (M2b). The best-arm numbers (0.572/0.633) are recorded only
+as an upper bound conditional on selection, not as a result.
 
 Recorded artifacts: `train/feature_search.py` reproduces both grids and the
 nested runs; every arm's metrics are in `train/results/feature_search_63.csv`
@@ -332,13 +337,13 @@ same LODO splits, same `{pc_rel, me_rel}` features unless noted
 | GaussianNB | 0.534 | 0.758 | 0.667 | 0.587 |
 | HistGBM default | 0.530 | 0.761 | 0.669 | 0.572 |
 | `pc_wilson` | 0.517 | 0.744 | 0.653 | 0.549 |
-
-The bake-off was run under leave-one-dataset-out. The shipped model under the
-reported protocol (leave-one-collection-out) is 0.549 / 0.600; the key change
-moves every row by three rows at most, so the ordering stands.
 | RandomForest | 0.488 | 0.724 | 0.628 | 0.501 |
 | kNN k=25 | 0.466 | 0.691 | 0.620 | 0.512 |
 | MLP 1×16, unbalanced | 0.007 | 0.025 | 0.054 | 0.000 |
+
+The bake-off was run under leave-one-dataset-out on the pre-2026-12-12 table.
+The shipped model under the reported protocol (leave-one-collection-out) is
+0.549 / 0.597; the key change moves rows by one at most, so the ordering stands.
 
 The unbalanced MLP collapsed to the majority class (3 % positives) — that row is
 a warning about untuned defaults, not evidence about capacity.
@@ -530,6 +535,11 @@ accuracy at each depth plus exact@1 on leaves and ancestor@1 over the closure.
 
 ## 7. Bugs to fix before trusting outputs
 
+**Status 2026-12-12: items 1, 2, 4, 5 and 6's premise are fixed** — verification
+uses one universe, the gate is candidate-scoped and clamped, the snapshot
+predicates exist, and internal truths are expanded to descendant leaves. The
+only open item is 7 (a test suite). See [AUDIT.md](AUDIT.md).
+
 1. **Verification universe**: `matched > draws` is possible (plasma cell:
    matched 22, draws 1, enrichment 2767, p = 1.0). Intersect the marker list and
    matches with the tissue universe; assert `matched <= draws`.
@@ -598,12 +608,13 @@ only: does the model rank better with more examples per tissue?
   `dataIngestion/` packages (the Space repo is flat, so the imports must sit
   beside `app.py`). One sync path:
   - **local**: `scripts/install_hooks.sh` installs a post-commit hook; every
-    commit on `main` that touches `space/` uploads it via
-    `scripts/sync_space.py`. No push to GitHub is required. SSH is the default
-    transport; it clones `git@hf.co:spaces/<HF_SPACE>`, mirrors the staged
-    payload, commits and pushes. Credentials come from `.env.hf` (gitignored),
-    the environment, or the `hf auth login` token (API transport). Note that
-    HF rotated its SSH host keys on 2026-12-09; a stale `known_hosts` entry
+    commit on `main` that touches `space/`, `prediction/` or `dataIngestion/`
+    uploads the payload via `scripts/sync_space.py`. No push to GitHub is
+    required. The transport is `auto`: the API when a token exists (`HF_TOKEN`,
+    `.env.hf`, or `hf auth login`), SSH otherwise. Both transports mirror
+    deletions (API `delete_patterns`, SSH `rsync --delete`) and stage without
+    `*.sqlite`/`*.part`. Note that HF rotated its SSH host keys on 2026-12-09; a
+    stale `known_hosts` entry
     breaks the SSH transport, which the API path avoids. There is no GitHub
     Actions workflow.
 - Required configuration:
@@ -626,7 +637,7 @@ only: does the model rank better with more examples per tissue?
 | M1 | 12 datasets (done 2026-11-24) | panels/labels in the HF Dataset; manifests with peak RSS |
 | M2 | baseline evaluation (done 2026-11-25; re-run under collection folds 2026-12-11) | 447 scored rows, 11 collection folds: NB(3) 0.584 anc@1 / 0.617 exact@1 vs `pc_wilson` 0.586 / 0.626 — nothing ships from M2 |
 | M2b | data-volume ablation | add datasets to grow trainable rows per tissue; report learning curves of ancestor@k / exact@1 vs rows per tissue for the quadratic and a tuned MLP (train-vs-test gap included), plus the capacity-matched control; no reference-coverage claim |
-| M3 | ranker + artifact + calibration (done 2026-12-10; protocol switched 2026-12-11) | shipped the quadratic logit `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`: pooled 0.549 / 0.600 under leave-one-collection-out vs 0.517 / 0.549 (`pc_wilson`) and 0.536 / 0.590 (linear); paired linear→quadratic p = 0.076 ancestor@1 / 0.307 exact@1, nested 2-arm 0.547/0.592, 7/12 folds. Best/tied-best of nine model classes. Conformal q = 2.573 at 0.901; serve parity 24/24 |
+| M3 | ranker + artifact + calibration (done 2026-12-10; protocol switched 2026-12-11; gate aligned 2026-12-12) | shipped the quadratic logit `{pc_rel, me_rel, pc_sq, me_sq, pc_me}`: pooled 0.549 / 0.597 under leave-one-collection-out vs 0.517 / 0.550 (`pc_wilson`) and 0.536 / 0.590 (linear); paired linear→quadratic p = 0.076 ancestor@1 / 0.307 exact@1, nested 2-arm 0.547/0.592, 7/12 folds. Best/tied-best of nine model classes. Conformal q = 2.574 at 0.902; serve parity 24/24 |
 | M4 | full coverage | 64 tissues / markers fetched; retrain and re-evaluate |
 | M5 | future: gene co-occurrence + pathway grounding | pathway coverage of panel genes measured first; module/pathway features only if they beat the M2–M3 ablation on identical rows |
 

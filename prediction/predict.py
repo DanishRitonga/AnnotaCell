@@ -117,25 +117,35 @@ class CellTypePredictor:
             for gene, tissues in summary.expression_summary.items():
                 expression.setdefault(gene, {}).update(tissues)
 
-        # The gate is defined over the genes present in this tissue: a gene that
-        # only exists elsewhere would raise the threshold above what any
-        # candidate can attain, and the whole shortlist would be gated out.
+        # The gate is defined over the genes a *candidate* can express: a row on
+        # an internal/rollup term never contributes to n_present, so counting it
+        # would raise the threshold above what any candidate can attain.
+        candidates = self.client.tissue_leaves(tissue_id)
         present = [
             gene
             for gene in resolved
-            if any(cell != TISSUE_STATS for cell in expression.get(gene, {}).get(tissue_id, {}))
+            if any(
+                cell != TISSUE_STATS and cell in candidates
+                for cell in expression.get(gene, {}).get(tissue_id, {})
+            )
         ]
         if not present:
-            raise ValueError(f"none of the supplied genes have expression in {tissue_name!r}")
+            raise ValueError(
+                f"no cell types in {tissue_name!r} express any of the supplied genes"
+            )
 
-        min_present = minimum_present(len(present), self.min_present_frac)
+        nominal_gate = minimum_present(len(present), self.min_present_frac)
         gmax = per_gene_max_from_summary(expression, present)
-        candidates = self.client.tissue_leaves(tissue_id)
         features = score_cells(expression, present, tissue_id, gmax, allowed=candidates)
         if not features:
             raise ValueError(
                 f"no cell types in {tissue_name!r} express any of the supplied genes"
             )
+        # Disjoint gene patterns can leave every candidate below the nominal
+        # gate; clamp to the best attainable so the shortlist and calibrated set
+        # are never degenerate, and report that the threshold was relaxed.
+        min_present = min(nominal_gate, max(f.n_present for f in features.values()))
+        gate_relaxed = nominal_gate > min_present
 
         matrix = np.array(
             [[getattr(feature, name) for name in self.features] for feature in features.values()],
@@ -188,8 +198,8 @@ class CellTypePredictor:
                 # Same ancestry rule as the calibrated set: full ancestor
                 # closures, not one arbitrary parent path.
                 lca_id = self._lowest_common_ancestor([winner, cell_id])
-                # Index of the LCA along the canonical (first-parent) chain, the
-                # same scale as the lineage nodes' depth.
+                # Index of the LCA along its own canonical (first-parent) chain;
+                # it can be deeper than the winner's chain when the LCA is off it.
                 lca_depth = len(self.client.lineage_path(lca_id)) - 1 if lca_id else None
                 alternatives.append(
                     AlternativeLineage(
@@ -261,7 +271,7 @@ class CellTypePredictor:
             min_present=min_present,
             n_candidates=len(features),
             n_eligible=n_eligible,
-            gate_relaxed=n_eligible == 0,
+            gate_relaxed=gate_relaxed,
             lineage=lineage,
             alternatives=alternatives,
             confidence=confidence,
@@ -290,7 +300,11 @@ class CellTypePredictor:
         common = set.intersection(*sets)
         if not common:
             return None
-        return max(common, key=lambda term: len(self.client.ancestors(term)))
+        # Ties are real in a DAG and iteration order of a set depends on
+        # PYTHONHASHSEED; break them lexicographically for reproducibility.
+        return max(
+            common, key=lambda term: (len(self.client.ancestors(term)), term)
+        )
 
     def _resolve_genes(self, symbols):
         resolved, missing, synonyms, seen = [], [], {}, set()

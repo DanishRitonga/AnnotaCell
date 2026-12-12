@@ -357,16 +357,47 @@ are corrected below.
 
 ### Re-verification
 
-- `m2 --panel both`: 1,182 rows, 206 unreachable, 921 scored, 76,530 pairs; NB
-  0.519 ancestor@1 / 0.553 exact@1 (unchanged); strata keys `kind`, `purity`,
-  `closure_depth`.
-- `m3 --panel both`: weights `[5.1145, 22.8726, -5.8807, -12.7254, 6.8912]`,
-  pooled 0.549 / 0.600, conformal q 2.573 / coverage 0.901, 13 per-tissue q.
+- `m2 --panel both`: 1,182 rows, 206 unreachable, 924 scored, 76,530 pairs;
+  NB 0.519 ancestor@1 / 0.554 exact@1; strata keys `kind`, `purity`,
+  `closure_depth` (re-run 2026-12-12 after the gate alignment).
+- `m3 --panel both`: weights `[5.0704, 22.9554, -5.8180, -12.7813, 6.8814]`,
+  pooled 0.549 / 0.597 on 924 rows, conformal q 2.574 / coverage 0.902,
+  13 per-tissue q.
 - Read-only client: prediction works, `INSERT` raises "attempt to write a
   readonly database", cached markers return 50, an uncached marker list returns
   `[]`, an uncached gene raises instead of fetching.
 - App (local, read-only): BCMA → TNFRSF17, antibody secreting cell / plasmablast,
   verification table renders.
 - Panels: 450 cells, cap 100 → `n_total` 100 with mixed-cluster purity 0.71.
-- Dataset-fold numbers are unchanged (0.5516 / 0.6026), so the protocol switch
-  remains a three-row effect.
+- Dataset folds give 0.5498 / 0.5991, so the protocol switch is a one-row
+  effect on the current table.
+
+---
+
+## Second round (independent subagent review, 2026-12-12)
+
+Four reviewers audited disjoint slices after the first round: core math,
+data layer, serving/docs, runtime edges. All confirmed defects were fixed in the
+same working tree; this section records them.
+
+| id | severity | finding | fix |
+|---|---|---|---|
+| C1 | P2 | the tissue-scoped gate still counted genes present only on internal/rollup terms, so no candidate could reach it (blood: `min_present=3`, eligible 0) | denominator now counts genes a **candidate** can express, and `min_present` is clamped to the best attainable; blood sample now eligible 94 / set 85 |
+| C2 | P2 | training gate used genes known **anywhere**, serving used genes in the tissue; 73 of 577 rows had different gates, so calibration/evaluation pools differed from serving | `build_table` now derives the gate from the same candidate-present set and clamps identically; tables rebuilt, artifact regenerated (924 scored rows) |
+| C3 | P2 | `_lowest_common_ancestor` broke equal-depth ties by set iteration order, so `lca_name` changed with `PYTHONHASHSEED` | deterministic tie-break `(depth, term)`; identical output under seeds 1–3 |
+| D1 | P2 | `/markers` responses at a newer snapshot overwrote valid cached rows, which `_cached_markers` then rejected forever (and read-only serving silently lost marker evidence) | same guard as `/query`: no cache write when the snapshot is absent or differs; verified with an S1/S2 fixture (0 rows cached, warning each call) |
+| D2 | P2 | multi-tissue root manifests recorded `group_col: null` although the tissues used `leiden`/`clusters.high.res` | root manifest now records the resolved column (and warns when tissues disagree); published root manifests corrected |
+| D3 | P3 | `get_ontology` on a read-only client still issued HTTP requests and died with an opaque SQL error | early `RuntimeError` |
+| S1 | P2 | API sync only added files; the Space kept `panels.py`, `ontology_index.json`, `dataIngestion.py` and a retired blacklist | `upload_folder(delete_patterns=["*"])`, mirroring the SSH path |
+| S2 | P2 | the `space/` half of the payload ignored `*.sqlite`, so a URL-downloaded cache could be uploaded | the space copy now ignores `*.sqlite`, `*.part`, `*.ipynb`, pycache |
+| S3 | P2 | `ANNOTACELL_WORK` was documented but ignored | `WORK = Path(os.getenv(...))` |
+| S4–S11 | P3 | stale claims: env-var consumers, sidebar contents, per-gene evidence table, PLAN's shipped-model/sync/ingestion/bug-list text, space README training commands | docs corrected; the app now renders the evidence expander |
+| S12 | P3 | payload shipped the unused `marker_gene_blacklist.json` | excluded |
+| S13 | P3 | `parse_genes` docstring promised whitespace splitting the code did not do | split on `[,;\s]+` |
+| R1 | P3 | `m3 --panel both` raised `FileNotFoundError` when one pair table was missing | `SystemExit` with the rebuild command |
+| R2 | P3 | `--table` was silently ignored with `--panel both` | parser error |
+| R3 | latent | the dead second multi-tissue branch called `_run_multi` without `panel` | argument passed |
+
+Documentation numbers were regenerated from the new artifact: weights
+`[5.0704, 22.9554, -5.8180, -12.7813, 6.8814]`, 924 scored rows, ancestor@1
+0.549, exact@1 0.597, q 2.574 / coverage 0.902.

@@ -115,6 +115,10 @@ rebuilds the pair table.
 uv run python -m train.m2_baseline --db cellxgene.sqlite
 ```
 
+The pair table is built with the same candidate-scoped, clamped gate the
+server uses; tables cached before 2026-12-12 lack `closure_depth` and are
+rebuilt automatically.
+
 Caches `train/.cache/panels.parquet`, `pairs.parquet`, `m2_results.json`
 (gitignored). Result on the 2026-11-24 panels (447 scored rows of 577, 11
 collection folds; the numbers are unchanged from the 12 dataset folds):
@@ -169,7 +173,11 @@ detection-filtered family hides, so the final model pools both tables
 uv run python -m train.m2_baseline --db cellxgene.sqlite --panel intensity
 ```
 
-| arm (pooled, 1,182 rows / 921 scored) | anc@1 | anc@3 | MRR | exact@1 |
+Numbers in this section were computed before the 2026-12-12 gate alignment
+(the current artifact is 0.549 / 0.597 on 924 rows; see [MODEL.md](../docs/MODEL.md)).
+They remain valid as a comparison between arms.
+
+| arm (pooled, 1,182 rows / 921 scored at the time) | anc@1 | anc@3 | MRR | exact@1 |
 |---|---:|---:|---:|---:|
 | `pc_rel+me_weak` (best of 63) | 0.558 | 0.758 | 0.683 | 0.620 |
 | `pc_rel+pc_unif+me_weak` | 0.561 | 0.763 | 0.685 | 0.620 |

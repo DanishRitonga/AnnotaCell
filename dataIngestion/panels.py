@@ -50,7 +50,7 @@ log = logging.getLogger("annotacell-panels")
 DATASETS_URL = "https://api.cellxgene.cziscience.com/curation/v1/datasets"
 FILTERS_URL = "https://api.cellxgene.cziscience.com/wmg/v2/filters"
 
-WORK = Path("/tmp/annotacell")
+WORK = Path(os.getenv("ANNOTACELL_WORK", "/tmp/annotacell"))
 H5AD_DIR = WORK / "h5ad"
 
 PANELS = {
@@ -560,6 +560,7 @@ def run_build(
             download_seconds,
             load_seconds,
             started,
+            panel,
         )
     if tissue_id is None and n_tissues == 1:
         tissue_id = str(tissue_series.dropna().iloc[0])
@@ -894,6 +895,14 @@ def _run_multi(
         {**r["tissues"][0], "path": f"{root_name}/{dataset_id}/{r['tissues'][0]['slug']}"}
         for r in results
     ]
+    used_groups = sorted({r["group_col"] for r in results if r.get("group_col")})
+    if len(used_groups) > 1:
+        log.warning(
+            "multi-tissue %s: tissues resolved different group columns: %s",
+            dataset_id,
+            used_groups,
+        )
+    resolved_group = used_groups[0] if len(used_groups) == 1 else (",".join(used_groups) or group_col)
     manifest = {
         "dataset_id": dataset_id,
         "title": info.get("title"),
@@ -905,7 +914,7 @@ def _run_multi(
         "assay": info.get("assay"),
         "suspension_type": info.get("suspension_type"),
         "disease": info.get("disease"),
-        "group_col": group_col,
+        "group_col": resolved_group,
         "label_col": results[0]["label_col"],
         "label_name_col": results[0]["label_name_col"],
         "panel": panel,
@@ -972,7 +981,7 @@ def _run_multi(
     gc.collect()
     return {
         "dataset_id": dataset_id,
-        "group_col": group_col,
+        "group_col": resolved_group,
         "label_col": results[0]["label_col"],
         "label_name_col": results[0]["label_name_col"],
         "n_cells_total": manifest["n_cells_total"],

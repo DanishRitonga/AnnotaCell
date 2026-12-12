@@ -199,6 +199,10 @@ class CellxGeneClient:
 
     def get_ontology(self, refresh=False):
         """Fetch tissue/cell/gene vocabularies from CELLxGENE and persist to SQLite."""
+        if self.read_only:
+            raise RuntimeError(
+                "cannot fetch or refresh the ontology through a read-only client"
+            )
         with closing(self._connect()) as conn:
             stored = self._get_meta(conn, "organism")
             if not refresh:
@@ -477,6 +481,14 @@ class CellxGeneClient:
             with closing(self._connect()) as conn:
                 current = self.snapshot_id(conn)
                 snapshot = parsed.snapshot_id or current
+                if snapshot is None or (current is not None and snapshot != current):
+                    logging.warning(
+                        "Marker snapshot %s differs from cached ontology snapshot %s; "
+                        "returning markers without caching.",
+                        snapshot,
+                        current,
+                    )
+                    return markers
                 conn.execute(
                     "DELETE FROM marker WHERE tissue_id = ? AND cell_id = ?",
                     (tissue_id, cell_id),
@@ -552,7 +564,13 @@ class CellxGeneClient:
         with closing(self._connect()) as conn:
             current = self.snapshot_id(conn)
             snapshot = fetched.snapshot_id or current
-            if current is not None and snapshot is not None and snapshot != current:
+            if snapshot is None:
+                logging.warning(
+                    "expression response has no snapshot id and the cache has none; "
+                    "returning sanitized rows without caching."
+                )
+                return self._sanitize(fetched)
+            if current is not None and snapshot != current:
                 logging.warning(
                     "Expression snapshot %s differs from cached ontology snapshot %s; "
                     "returning sanitized rows without caching.",

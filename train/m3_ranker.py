@@ -289,12 +289,27 @@ def main() -> int:
     out_path = Path(args.out) if args.out else CACHE / f"m3_results{suffix}.json"
 
     if args.panel == "both":
-        table = pair_tables(["expression", "intensity"])
+        if args.table:
+            parser.error("--table cannot be combined with --panel both")
+        try:
+            table = pair_tables(["expression", "intensity"])
+        except FileNotFoundError as exc:
+            raise SystemExit(
+                f"missing pair table {exc.filename}; build it with "
+                "`python -m train.m2_baseline --panel both --rebuild`"
+            ) from None
     else:
         table = pd.read_parquet(table_path)
-    missing = [f for f in features if f not in table.columns]
+    required = [
+        "row", "eligible", "y", "kind", "purity", "closure_depth",
+        "collection", "dataset", "tissue", "truth", "cell",
+    ]
+    missing = [c for c in [*features, *required] if c not in table.columns]
     if missing:
-        raise SystemExit(f"missing feature columns: {missing}; rebuild the pair table")
+        raise SystemExit(
+            f"pair table is missing {missing}; rebuild it with "
+            "`python -m train.m2_baseline --panel both --rebuild`"
+        )
 
     scored, _ = leave_one_fold_out(table, args.folds)
     if len(features) == 1:

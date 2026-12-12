@@ -56,8 +56,9 @@ sequenceDiagram
 
 ## 3. What the page shows
 
-1. **Inputs** (sidebar): row count, calibrated-set size, optional `/markers`
-   verification, and the resolved cache/model paths for debugging.
+1. **Inputs** (sidebar): the `top_n` slider, the optional `/markers`
+   verification toggle, and captions with the cache path and the model filename.
+   Candidate/eligible/set counts are the metrics in the main area.
 2. **Tissue + genes**: tissue is a select box populated from the cache's
    vocabulary; genes accept symbols, Ensembl ids, and HGNC aliases/previous
    symbols (`BCMA → TNFRSF17`), reported as "Read as synonyms".
@@ -101,7 +102,9 @@ uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --reason "...
   API transport is preferred.
 - `scripts/install_hooks.sh` installs a post-commit hook that syncs when a
   commit touches `space/`, `prediction/` or `dataIngestion/` — all three are part
-  of the deployed payload, so a retrain alone must also reach the Space.
+  of the deployed payload, so a retrain alone must also reach the Space. Both
+  transports mirror deletions (`delete_patterns` / `rsync --delete`), and the
+  staged payload excludes `*.sqlite`, `*.part`, `panels.py` and the blacklist.
 - The Space card lives in `space/README.md` YAML front matter (`sdk: docker`,
   `app_port: 7860`). Overwriting the README without the front matter puts the
   Space into `CONFIG_ERROR` — keep it.
