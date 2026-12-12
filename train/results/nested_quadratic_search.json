@@ -2,45 +2,45 @@
   "provenance": "nested arm selection over the degree-2 grid, leave-one-collection-out",
   "arms": 298,
   "selected": {
-    "ancestor_top1": 0.5233441910966341,
-    "ancestor_top3": 0.7339847991313789,
-    "ancestor_mrr": 0.6511251481452827,
-    "exact_top1": 0.6025917926565875
+    "ancestor_top1": 0.5248917748917749,
+    "ancestor_top3": 0.7348484848484849,
+    "ancestor_mrr": 0.6518519223950605,
+    "exact_top1": 0.603448275862069
   },
   "fixed_linear": {
-    "ancestor_top1": 0.5363735070575462,
-    "ancestor_top3": 0.7633007600434311,
-    "ancestor_mrr": 0.6712395271016869,
-    "exact_top1": 0.5896328293736501
+    "ancestor_top1": 0.5378787878787878,
+    "ancestor_top3": 0.7640692640692641,
+    "ancestor_mrr": 0.6723335230677882,
+    "exact_top1": 0.5905172413793104
   },
   "fixed_quadratic": {
-    "ancestor_top1": 0.5494028230184582,
-    "ancestor_top3": 0.7676438653637351,
-    "ancestor_mrr": 0.6798182005268812,
-    "exact_top1": 0.6004319654427646
+    "ancestor_top1": 0.5487012987012987,
+    "ancestor_top3": 0.7683982683982684,
+    "ancestor_mrr": 0.6795594323795442,
+    "exact_top1": 0.5969827586206896
   },
   "baseline": {
-    "ancestor_top1": 0.5168295331161781,
-    "ancestor_top3": 0.743756786102063,
-    "ancestor_mrr": 0.6533677367883822,
-    "exact_top1": 0.5485961123110151
+    "ancestor_top1": 0.5173160173160173,
+    "ancestor_top3": 0.7445887445887446,
+    "ancestor_mrr": 0.6539502369214647,
+    "exact_top1": 0.5495689655172413
   },
   "paired_selected_vs_fixed_quadratic": {
     "anc": {
-      "rows": 921,
-      "selected": 0.5233441910966341,
-      "reference": 0.5494028230184582,
+      "rows": 924,
+      "selected": 0.5248917748917749,
+      "reference": 0.5487012987012987,
       "up": 71,
-      "down": 95,
-      "p": 0.07391909261216233
+      "down": 93,
+      "p": 0.10074873032394112
     },
     "exact": {
-      "rows": 463,
-      "selected": 0.6025917926565875,
-      "reference": 0.6004319654427646,
+      "rows": 464,
+      "selected": 0.603448275862069,
+      "reference": 0.5969827586206896,
       "up": 37,
-      "down": 36,
-      "p": 1.0
+      "down": 34,
+      "p": 0.8125886494061619
     }
   },
   "choices": [
@@ -163,6 +163,6 @@
     "me_rel,me_unif,pc_rank": 1,
     "me_rank,pc_wilson,vote_frac": 1
   },
-  "seconds": 1304.9,
+  "seconds": 1330.4,
   "folds": 11
 }

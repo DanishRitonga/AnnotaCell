@@ -77,13 +77,13 @@ pc_me   6.881
 
 `me_rel` dominates. The positive quadratic weights mean intensity saturates; the
 negative `me_sq` is what bends the score over. `pc_sq` is negative for the same
-reason on detection. A linear arm (two features) scores 0.536 ancestor@1 against
+reason on detection. A linear arm (two features) scores 0.538 ancestor@1 against
 0.549 for the quadratic; the quadratic was best or tied-best of nine model classes on
 identical folds (`train/results/model_classes.csv`).
 
 Model selection is data-limited: a nested search over 298 degree-2 arms chooses
 a different arm in most folds and scores **worse** than the fixed quadratic
-(0.523 vs 0.549 ancestor@1, paired p = 0.074; exact@1 0.603 vs 0.600). The
+(0.525 vs 0.549 ancestor@1, paired 71 up / 93 down, p = 0.101; exact@1 0.603 vs 0.597, p = 0.813). The
 five-feature arm is chosen a priori, not selected by the search.
 
 ## 4. Calibration and the calibrated set
@@ -155,7 +155,7 @@ since a parent label is never a candidate.
 | scorer | ancestor@1 | exact@1 |
 |---|---:|---:|
 | logit quadratic (shipped) | **0.549** | **0.597** |
-| fixed linear, 2 features | 0.536 | 0.590 |
+| fixed linear, 2 features | 0.538 | 0.591 |
 | GaussianNB, 3 features | 0.519 | 0.554 |
 | `pc_wilson` alone | 0.517 | 0.550 |
 

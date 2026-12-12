@@ -400,4 +400,6 @@ same working tree; this section records them.
 
 Documentation numbers were regenerated from the new artifact: weights
 `[5.0704, 22.9554, -5.8180, -12.7813, 6.8814]`, 924 scored rows, ancestor@1
-0.549, exact@1 0.597, q 2.574 / coverage 0.902.
+0.549, exact@1 0.597, q 2.574 / coverage 0.902. The nested rerun on the new
+table: selected 0.525 vs quadratic 0.549 ancestor@1 (71 up / 93 down,
+p = 0.101), exact@1 0.603 vs 0.597 (p = 0.813), 10 distinct arms in 11 folds.

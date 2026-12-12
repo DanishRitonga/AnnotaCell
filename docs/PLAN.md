@@ -165,8 +165,8 @@ Shipped (2026-12-10): a linear ranker over five features — `pc_rel`, `me_rel`
 and their quadratic expansion (`pc_sq`, `me_sq`, `pc_me`) — with a
 split-conformal set. `prediction/model.json` is `kind: linear`, weights
 5.07 / 22.96 / −5.82 / −12.78 / 6.88, conformal q = 2.574 at 0.902 coverage.
-Pooled leave-one-collection-out 0.549 ancestor@1 / 0.597 exact@1 vs 0.536 /
-0.590 for the two-feature arm and 0.517 / 0.550 for `pc_wilson`. The quadratic
+Pooled leave-one-collection-out 0.549 ancestor@1 / 0.597 exact@1 vs 0.538 /
+0.591 for the two-feature arm and 0.517 / 0.550 for `pc_wilson`. The quadratic
 term is a weak but consistent gain (paired ancestor@1 +34/−20, p = 0.076; 7 of 12
 datasets up), and it was the best of nine model classes tested on identical
 folds. The artifact was refit on 2026-12-12 when training and serving were given
@@ -304,10 +304,10 @@ in 170/298 arms), and the top of the grid is `pc_wilson+pc_unif+me_weak`
 the reassuring part.
 
 Nested selection over all 298 quadratic arms, however, collapses to
-anc@1 0.523 / exact@1 0.603 under leave-one-collection-out: below the fixed
-quadratic on ancestor@1 (0.549; paired 71 up / 95 down, p = 0.074) and level on
-exact@1 (0.600; 37 up / 36 down, p = 1.00), level with fixed linear
-(0.536 / 0.590), and barely above `pc_wilson` (0.517 / 0.549). 11 folds chose
+anc@1 0.525 / exact@1 0.603 under leave-one-collection-out: below the fixed
+quadratic on ancestor@1 (0.549; paired 71 up / 93 down, p = 0.101) and level on
+exact@1 (0.597; 37 up / 34 down, p = 0.813), level with fixed linear
+(0.538 / 0.591), and barely above `pc_wilson` (0.517 / 0.550). 11 folds chose
 10 distinct arms, ranging from 2-column `me_norm` to 9-column
 `pc_wilson+pc_unif+log_pc`. So **arm selection on this data is pure noise**:
 the grid's leaders are unreachable by a procedure that must choose a priori, and
