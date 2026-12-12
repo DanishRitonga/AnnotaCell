@@ -10,53 +10,59 @@ pinned: false
 
 # AnnotaCell serving app
 
-Streamlit front end for `prediction.CellTypePredictor`: paste a cluster's marker
-genes and a tissue, get a ranked shortlist of leaf cell types, the calibrated
-set (and its lowest common ancestor), lineage support, competing lineages, and
-optional `/markers` verification. Genes are accepted as symbols, Ensembl ids,
-or HGNC aliases and previous symbols (BCMA → TNFRSF17); ambiguous aliases are
-refused rather than guessed.
+This directory contains the Streamlit app for
+`prediction.CellTypePredictor`. The app receives the marker genes of one
+cluster and one tissue. It shows a ranked shortlist of leaf cell types, the
+calibrated set and its lowest common ancestor, the lineage support, the
+competing lineages and the optional `/markers` verification. The gene field
+accepts symbols, Ensembl ids and HGNC aliases or previous symbols
+(`BCMA → TNFRSF17`). The app refuses an ambiguous alias. It does not guess.
 
-The ranking model is `prediction/model.json` (linear over
-`pc_rel, me_rel, pc_sq, me_sq, pc_me`). Panels are **not** built here anymore —
-that moved to `dataIngestion.panels` and runs locally.
+The ranking model is `prediction/model.json`. It is a linear model over
+`pc_rel, me_rel, pc_sq, me_sq, pc_me`. The app does **not** build panels now.
+That function moved to `dataIngestion.panels` and runs locally.
 
 ## Required artifact: the expression cache
 
-The app reads a pinned SQLite cache (`cellxgene.sqlite`, ~5 GB) and never writes
-to it. It is not in this repo; provide it one of these ways:
+The app reads a pinned SQLite cache (`cellxgene.sqlite`, approximately 5 GB).
+The app never writes to this file. The repository does not contain the file.
+Use one of these methods:
 
-- `CELLXGENE_DB=/data/cellxgene.sqlite` — mount or copy the file.
-- `CELLXGENE_DB_URL=https://...` — downloaded to `CELLXGENE_DB` on first use.
+- `CELLXGENE_DB=/data/cellxgene.sqlite`: mount or copy the file.
+- `CELLXGENE_DB_URL=https://...`: the app downloads the file to `CELLXGENE_DB`
+  at the first use.
 
 The deployed Space uses the slim artifact
-`danishritonga/annotacell-cache:cellxgene-slim.sqlite` (2.53 GB): the 15
-tissues that have `/markers` labels, same snapshot, predictions identical to
-the full cache. `scripts/` does not publish it; it was produced by copying the
-full cache, deleting the non-marker tissues and vacuuming.
+`danishritonga/annotacell-cache:cellxgene-slim.sqlite` (2.53 GB). It contains
+the 15 tissues with `/markers` labels and the same snapshot. The predictions
+are identical to the full cache. `scripts/` does not publish this file. It was
+made by a copy of the full cache, a delete of the tissues without markers and a
+vacuum.
 
-Local run from the repo root:
+To start the app from the repository root:
 
 ```bash
 uv sync
 CELLXGENE_DB=cellxgene.sqlite uv run streamlit run space/app.py
 ```
 
-## Deploying to the Space
+## Send the app to the Space
 
-`scripts/sync_space.py` uploads `space/` and also the local packages the app
-imports (`prediction/`, `dataIngestion/`), so the Space repo is self-contained.
+`scripts/sync_space.py` uploads `space/` and the local packages that the app
+imports (`prediction/`, `dataIngestion/`). Thus the Space repository is
+self-contained.
 
 ```bash
 uv run python scripts/sync_space.py
 ```
 
-Set the Space variables `CELLXGENE_DB` and (optionally) `CELLXGENE_DB_URL`, plus
-`ANNOTACELL_MODEL` if the artifact is not at `prediction/model.json`.
+Set the Space variables `CELLXGENE_DB` and, if necessary, `CELLXGENE_DB_URL`.
+Set `ANNOTACELL_MODEL` if the artifact is not at `prediction/model.json`.
 
 ## Panels and training
 
-- panels: `python -m dataIngestion.panels build-all --resume` (run it with `uv run --group panels`)
-- training: `python -m train.m2_baseline --panel both` then
-  `python -m train.m3_ranker --panel both --features pc_rel,me_rel,pc_sq,me_sq,pc_me --artifact prediction/model.json`
-- metrics: `train/.cache/`; exploratory grids: `train/results/`
+- Panels: `python -m dataIngestion.panels build-all --resume` (run it with
+  `uv run --group panels`).
+- Training: `python -m train.m2_baseline --panel both`. Then run
+  `python -m train.m3_ranker --panel both --features pc_rel,me_rel,pc_sq,me_sq,pc_me --artifact prediction/model.json`.
+- Metrics: `train/.cache/`. The exploration grids are in `train/results/`.

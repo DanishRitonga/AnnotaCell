@@ -1,16 +1,16 @@
 # SCHEMA — data formats and interfaces
 
-Everything that crosses a boundary: the CELLxGENE API payloads consumed, the
-SQLite cache, the panel dataset on Hugging Face, the alias index, the model
-artifact, and the prediction result objects. Units and null rules are stated
-where they matter.
+This document gives the data formats of the system. It includes the CELLxGENE
+API messages, the SQLite cache, the panel dataset on Hugging Face, the alias
+index, the model artifact and the prediction results. This document gives the
+units and the null rules at each item.
 
 Related: [MODEL.md](MODEL.md), [PIPELINE.md](PIPELINE.md), [APP.md](APP.md).
 
 ## 1. CELLxGENE WMG API
 
-Base: `https://api.cellxgene.cziscience.com/wmg/v2`. Organism is pinned to
-`NCBITaxon:9606`.
+The base URL is `https://api.cellxgene.cziscience.com/wmg/v2`. The organism is
+fixed to `NCBITaxon:9606`.
 
 ### `POST /query` — expression summary
 
@@ -32,45 +32,48 @@ Request:
 }
 ```
 
-Response nesting: `expression_summary[gene][tissue][cell].aggregated`, with
-per-cell-type labels under `term_id_labels.cell_types` and one top-level
-`snapshot_id`. Each `aggregated` block carries
+The response has this structure: `expression_summary[gene][tissue][cell]`
+contains `aggregated`. The cell-type labels are in
+`term_id_labels.cell_types`. The top level has one `snapshot_id`. Each
+`aggregated` block has these fields:
 
 | field | type | meaning |
 |---|---|---|
-| `me` | float | mean expression over the cell type's cells |
-| `n` | int | number of cells in the cell type expressing the gene |
-| `pc` | float | **fraction in [0,1]** of the cell type's cells expressing the gene |
-| `tpc` | float | fraction of the tissue's cells that are this cell type |
-| `snapshot_id` | int/string | snapshot the row belongs to |
+| `me` | float | mean expression over the cells of the cell type |
+| `n` | int | number of cells in the cell type that express the gene |
+| `pc` | float | **fraction in [0,1]** of the cells of the cell type that express the gene |
+| `tpc` | float | fraction of the cells of the tissue that are this cell type |
+| `snapshot_id` | int/string | snapshot of the row |
 
-`is_rollup=true` adds ancestors of a cell type as rows: their `me`/`n`/`pc` are
-subtree aggregates. The cache stores them as-is; inference and training drop
-them via `tissue_leaves`.
+`is_rollup=true` adds the ancestors of a cell type as rows. Their `me`, `n` and
+`pc` values are subtree aggregates. The cache stores these rows. Inference and
+training remove them with `tissue_leaves`.
 
-For a leaf row, `n / pc` recovers the cell type's cell count up to a few
-percent (rollup rows aggregate descendants and are far less stable), which is
-how `pc_wilson` forms a total.
+For a leaf row, `n / pc` gives the cell count of the cell type with an error of
+a few percent. Rollup rows aggregate descendants, thus their value is less
+stable. `pc_wilson` uses `n / pc` to make a total.
 
 ### `POST /markers` — marker list
 
-Called per `(tissue, cell type)` with `n_markers=50` and `test=ttest`. Rows are
-ordered by `marker_score` descending; each has `marker_score`, `specificity` and
-the gene id. Only the full 50-marker list is cached — a shorter request is never
-persisted, so a future caller cannot be served a truncated list.
+The client calls this endpoint for each `(tissue, cell type)` pair with
+`n_markers=50` and `test=ttest`. The rows are ordered by `marker_score` in
+decreasing order. Each row has `marker_score`, `specificity` and the gene id.
+The cache stores only the full list of 50 markers. The client never stores a
+shorter list. Thus a later caller cannot receive a truncated list.
 
 ### `POST /filters` and `GET /primary_filter_dimensions`
 
-Used to seed the tissue/cell/gene vocabularies and to read the current
-`snapshot_id`. `/filters` takes `{"filter": {"organism_ontology_term_id": ...}}`
-and returns `filter_dims` with `tissue_terms` and `cell_type_terms`; the
-primary dimensions endpoint is a GET. Ids are ontology term ids (`CL:`,
-`UBERON:`, `ENSG`).
+The client uses these endpoints to fill the tissue, cell and gene
+vocabularies, and to read the current `snapshot_id`. `/filters` takes
+`{"filter": {"organism_ontology_term_id": ...}}` and returns `filter_dims`
+with `tissue_terms` and `cell_type_terms`. The primary dimensions endpoint uses
+GET. The ids are ontology term ids (`CL:`, `UBERON:`, `ENSG`).
 
 ## 2. SQLite cache (`cellxgene.sqlite`)
 
-The full cache is 5.3 GB / 26.9M expression rows; the shipped slim cache is
-2.53 GB (see §5). Schema:
+The full cache is 5.3 GB with 26.9 million expression rows. The shipped slim
+cache is 2.53 GB. Read §5 of [PIPELINE.md](PIPELINE.md) for the slim cache.
+Schema:
 
 ```sql
 CREATE TABLE cell (
@@ -107,40 +110,43 @@ CREATE TABLE meta (
 );
 ```
 
-Indexes: `idx_cell_name`, `idx_tissue_name`, `idx_gene_name`,
+The indexes are `idx_cell_name`, `idx_tissue_name`, `idx_gene_name`,
 `idx_expression_gene (gene_id, snapshot_id)`,
-`idx_expression_snapshot (snapshot_id)`, `idx_marker_snapshot (snapshot_id)`.
+`idx_expression_snapshot (snapshot_id)` and
+`idx_marker_snapshot (snapshot_id)`.
 
-- `meta` keys:
+The `meta` keys are:
 
 | key | value |
 |---|---|
 | `organism` | `NCBITaxon:9606` |
-| `snapshot_id` | pinned WMG snapshot, e.g. `1762972271` |
+| `snapshot_id` | pinned WMG snapshot, for example `1762972271` |
 
-Rules enforced by `dataIngestion/client.py`:
+`dataIngestion/client.py` enforces these rules:
 
-- Every write carries the snapshot; a fetched summary with a different snapshot
-  is returned without caching and logs a warning. On refresh, rows of the
-  requested genes at any older snapshot are deleted, so a snapshot change cannot
-  strand rows that make a gene set un-cacheable.
-- Missing evidence is `None`, never `0.0`. The current snapshot contains no
-  `pc = 0` or `NULL me/n/pc` rows: a gene the cell type does not express has no
-  row at all, so absence is represented by missing rows, not by zeros.
-- `INSERT OR REPLACE` on both tables; vocabulary rows are inserted before
-  expression/marker rows so foreign keys hold.
-- Reads of expression, markers, candidates (`tissue_leaves`) and the
-  verification universe are filtered by `snapshot_id`; the two caches currently
-  hold exactly one snapshot.
+- Each write has the snapshot. The client returns a summary with a different
+  snapshot without a cache write and writes a warning. On refresh, the client
+  deletes the rows of the requested genes at an older snapshot. Thus a snapshot
+  change cannot keep rows that block the cache.
+- Missing evidence is `None`. It is never `0.0`. The current snapshot has no
+  `pc = 0` row and no `NULL me/n/pc` row. A gene that a cell type does not
+  express has no row. Thus a missing row shows absence. A zero does not.
+- The client uses `INSERT OR REPLACE` on both tables. The client inserts the
+  vocabulary rows before the expression rows and the marker rows. Thus the
+  foreign keys hold.
+- The reads of expression, markers, candidates (`tissue_leaves`) and the
+  verification universe use the `snapshot_id` filter. The two caches contain
+  exactly one snapshot.
 
-Query helpers: `tissue_leaves(tissue)`, `ancestors(term)`, `label(term)`,
+The query helpers are `tissue_leaves(tissue)`, `ancestors(term)`, `label(term)`,
 `name_for(table, id)`, `id_for(table, name)`, `find(table, text)`,
 `resolve_gene(symbol)`, `gene_to_ensembl`, `ensembl_to_gene`,
-`get_expression(gene_ids)`, `get_markers(tissue, cell)`.
+`get_expression(gene_ids)` and `get_markers(tissue, cell)`.
 
 ## 3. Panel dataset on Hugging Face
 
-Repo: `danishritonga/annotacell` (dataset), two roots with identical layout:
+The repository is `danishritonga/annotacell` (dataset). It has two roots with
+the same layout:
 
 ```
 panels/<dataset_id>/<tissue_slug>/panels.csv
@@ -149,59 +155,62 @@ panels/<dataset_id>/manifest.json
 panels-intensity/...
 ```
 
-`tissue_slug` is the coarse tissue ontology id with `:` replaced by `_`
-(`UBERON:0002048` → `UBERON_0002048`).
+`tissue_slug` is the id of the coarse tissue with `:` replaced by `_`.
+Example: `UBERON:0002048` becomes `UBERON_0002048`.
 
 ### `panels.csv`
 
-One row per `(cluster, gene)`; `rank` is 1..k by `logfc`.
+The file has one row for each `(cluster, gene)` pair. `rank` is 1 to k, ordered
+by `logfc`.
 
 | column | type | meaning |
 |---|---|---|
-| `cluster` | str | the grouping column value (cluster id or cell-type id) |
+| `cluster` | str | value of the grouping column (cluster id or cell-type id) |
 | `gene` | str | Ensembl id |
 | `symbol` | str | HGNC symbol for display |
 | `score` | float | Wilcoxon score |
-| `logfc` | float | log2 fold change, group vs rest |
-| `pct_group` | float | detection fraction within the group |
-| `pct_rest` | float | detection fraction in the rest |
-| `rank` | int | 1-based rank within the cluster |
+| `logfc` | float | log2 fold change, group against rest |
+| `pct_group` | float | fraction of detection in the group |
+| `pct_rest` | float | fraction of detection in the rest |
+| `rank` | int | rank in the cluster, starts at 1 |
 
 ### `labels.csv`
 
-One row per cluster: the label is the majority cell type of the group.
+The file has one row for each cluster. The label is the majority cell type of
+the group.
 
 | column | type | meaning |
 |---|---|---|
-| `cluster` | str | matches `panels.csv` |
+| `cluster` | str | same value as in `panels.csv` |
 | `tissue_id`, `tissue_name` | str | coarse tissue |
 | `label_id`, `label_name` | str | ontology id and label |
-| `n_majority` | int | cells carrying the majority label |
+| `n_majority` | int | cells with the majority label |
 | `n_total` | int | cells in the cluster |
 | `purity` | float | `n_majority / n_total` |
 
-### `manifest.json` (per dataset)
+### `manifest.json` (one for each dataset)
 
-Fields include `dataset_id`, `title`, `asset_url`, `cell_count`,
+The fields include `dataset_id`, `title`, `asset_url`, `cell_count`,
 `schema_version`, `tissue`, `tissue_ids`, `assay`, `suspension_type`,
 `disease`, `group_col`, `label_col`, `label_name_col`, `panel_selection`,
 `blacklist_genes`, `k`, `cap`, `min_cells`, `min_purity`, `min_genes`,
 `n_cells_total`, `n_cells_used`, `n_clusters`, `n_tissues`, `panel_rows`,
-`unmapped_cells`, `skipped_tissues`, timings (`download_seconds`,
-`load_seconds`, `build_seconds`), `peak_rss_gb`, package `versions`,
-`created_at`, and `tissues[]` with `hf_path`, `path`, `slug`, `tissue_id`,
-`tissue_name`, `n_cells`, `n_clusters`, `panel_rows`, `uploaded`.
+`unmapped_cells` and `skipped_tissues`. The file also has the timings
+(`download_seconds`, `load_seconds`, `build_seconds`), `peak_rss_gb`, the
+package `versions`, `created_at` and `tissues[]`. Each item in `tissues[]` has `hf_path`, `path`,
+`slug`, `tissue_id`, `tissue_name`, `n_cells`, `n_clusters`, `panel_rows` and
+`uploaded`.
 
-`group_col` records the grouping column actually used; for a multi-tissue
-dataset the root manifest carries the resolved column (the per-tissue manifests
-are authoritative when they differ), and `null` means the group was the label
-column itself, so `cluster` equals the cell-type id and every group is pure by
-construction.
+`group_col` is the grouping column that the build used. For a dataset with
+more than one tissue, the root manifest has the resolved column. The manifests
+of the tissues are authoritative when they differ. A `null` value means that
+the group was the label column. Thus `cluster` is equal to the cell-type id and
+each group is pure.
 
 ## 4. Gene alias index (`dataIngestion/gene_aliases.json`)
 
-Built by `scripts/build_gene_aliases.py` from the HGNC complete set, filtered to
-the cache's gene vocabulary.
+`scripts/build_gene_aliases.py` makes this file from the HGNC complete set. The
+script keeps only the genes in the cache vocabulary.
 
 ```json
 {
@@ -216,9 +225,9 @@ the cache's gene vocabulary.
 }
 ```
 
-Values are lists because aliases can be ambiguous; the resolver accepts only a
-single candidate present in the vocabulary. 56,016 aliases, 54,392 unique,
-1.69 MB.
+The values are lists because an alias can be ambiguous. The resolver accepts
+only a single candidate that is in the vocabulary. The file has 56,016 aliases,
+54,392 of them unique, and a size of 1.69 MB.
 
 ## 5. Model artifact (`prediction/model.json`)
 
@@ -254,14 +263,15 @@ single candidate present in the vocabulary. 56,016 aliases, 54,392 unique,
 }
 ```
 
-`features` and `weights` are positional: score = Σ w_i · x_i. The predictor
-reads `kind`, `features`, `weights`, `min_present_frac`, `snapshot_id` (for the
-training/cache mismatch warning) and `calibration`.
+`features` and `weights` use positions. The score is Σ w_i · x_i. The
+predictor reads `kind`, `features`, `weights`, `min_present_frac`,
+`snapshot_id` (for the warning about a training and cache mismatch) and
+`calibration`.
 
 ## 6. Prediction results (`prediction/schemas.py`)
 
-Pydantic models, `extra="ignore"`. Field names are the JSON contract used by the
-app and any external caller.
+The classes are Pydantic models with `extra="ignore"`. The field names are the
+JSON contract for the app and for an external caller.
 
 ### `PredictionResult`
 
@@ -269,62 +279,67 @@ app and any external caller.
 |---|---|---|
 | `tissue_id`, `tissue_name` | str / str? | resolved tissue |
 | `input_symbols` | list[str] | genes as supplied |
-| `input_genes` | list[str] | resolved Ensembl ids, deduplicated |
+| `input_genes` | list[str] | resolved Ensembl ids, no duplicates |
 | `missing_genes` | list[str] | inputs that did not resolve |
 | `uncached_genes` | list[str] | resolved but absent from the snapshot |
-| `synonym_genes` | map[str,str] | input → canonical symbol when an alias resolved |
-| `snapshot_id` | str? | snapshot used |
+| `synonym_genes` | map[str,str] | input to canonical symbol when an alias resolved |
+| `snapshot_id` | str? | snapshot that the result used |
 | `min_present` | int | gate threshold |
 | `n_candidates`, `n_eligible` | int | candidate counts |
-| `gate_relaxed` | bool | true when the nominal gate was clamped to the best attainable coverage |
-| `predictions` | list[Prediction] | ranked, length `top_n` |
+| `gate_relaxed` | bool | true when the nominal gate was limited to the best attainable coverage |
+| `predictions` | list[Prediction] | ranked list of length `top_n` |
 | `set_cell_ids`, `set_node_id`, `set_node_name`, `set_coverage` | | calibrated set and its LCA |
-| `lineage` | list[LineagePrediction] | root-first chain |
-| `alternatives` | list[AlternativeLineage] | winners outside the subtree |
-| `confidence` | Confidence? | margin and coverage signals |
+| `lineage` | list[LineagePrediction] | chain that starts at the root |
+| `alternatives` | list[AlternativeLineage] | top candidates outside the subtree |
+| `confidence` | Confidence? | margin and coverage values |
 
 ### `Prediction`
 
 `cell_id`, `cell_name`, `score`, the feature values (`pc_wilson`, `me_norm`,
 `vote_frac`, `pc_rel`, `pc_rank`, `me_rel`, `me_rank`, `pc_unif`, `me_unif`,
-`pc_weak`, `me_weak`), `n_present`, `eligible`, `rank`, `verification`.
-`pc_rel`/`me_rel` are relative to the tissue's candidates; `me_norm` uses the
-snapshot-wide per-gene maximum and is not a shipped feature.
+`pc_weak`, `me_weak`), `n_present`, `eligible`, `rank` and `verification`.
+`pc_rel` and `me_rel` are relative to the candidates in the tissue. `me_norm`
+uses the maximum for each gene in the snapshot. `me_norm` is not a shipped
+feature.
 
 ### `Confidence`
 
-`margin` (top1 − top2 raw score), `n_present_ratio` (winner's expressed share of
-the input), `vote_frac` (winner's share of confidently expressed genes).
+`margin` (top1 score minus top2 score), `n_present_ratio` (share of the input
+that the winner expresses) and `vote_frac` (share of the confidently expressed
+genes).
 
 ### `LineagePrediction`
 
-`cell_id`, `cell_name`, `depth` (index in the displayed parent chain), `support`
-(summed leaf share), `rival` (strongest disjoint sibling), `margin`, `is_leaf`.
+`cell_id`, `cell_name`, `depth` (index in the displayed parent chain),
+`support` (sum of the leaf shares), `rival` (strongest disjoint sibling),
+`margin` and `is_leaf`.
 
 ### `AlternativeLineage`
 
-`cell_id`, `cell_name`, `score`, `rank`, `lca_id`, `lca_name`, `lca_depth`
-(index of the LCA along the canonical parent chain, 0 = root).
+`cell_id`, `cell_name`, `score`, `rank`, `lca_id`, `lca_name` and `lca_depth`
+(index of the LCA on the canonical parent chain, 0 is the root).
 
 ### `Verification`
 
-`coverage` (matched / cache-evaluable input, `None` when the API returned no
-marker list), `matched` (hits among cache-evaluable inputs), `total` (count of
-those inputs), `verified`, `enrichment` and `p_value` against the tissue's cached
-gene universe, `evidence[]` with per gene `gene_id`, `gene_symbol`, `in_markers`,
-`marker_score`, `specificity`, `rank`.
+`coverage` is the matched count divided by the cache-evaluable input. It is
+`None` when the API returned no marker list. `matched` is the count of hits
+among the cache-evaluable inputs. `total` is the count of those inputs.
+`verified`, `enrichment` and `p_value` use the cached gene universe of the
+tissue. `evidence[]` has for each gene `gene_id`, `gene_symbol`, `in_markers`,
+`marker_score`, `specificity` and `rank`.
 
-## 7. Environment contract
+## 7. Environment variables
 
-| variable | consumer | meaning |
+| variable | user | meaning |
 |---|---|---|
-| `CELLXGENE_DB` | app, `fetch_cache.py` | path to the SQLite cache; the trainers take `--db` (default `cellxgene.sqlite`) |
-| `read_only` (constructor) | app | serving opens `mode=ro`, skips DDL/migrations, never fetches or writes markers |
-| `CELLXGENE_DB_URL` | app, `fetch_cache.py` | URL to download the cache when absent |
+| `CELLXGENE_DB` | app, `fetch_cache.py` | path to the SQLite cache. The trainers use `--db` (default `cellxgene.sqlite`) |
+| `read_only` (constructor) | app | serving opens `mode=ro`, skips DDL and migrations, and never fetches or writes markers |
+| `CELLXGENE_DB_URL` | app, `fetch_cache.py` | URL of the cache download when the file is absent |
 | `ANNOTACELL_MODEL` | app | path to `model.json` (default: beside the app) |
 | `HF_TOKEN`, `HF_DATASET`, `HF_DATASET_PRIVATE` | panel builder, sync | upload credentials |
-| `HF_SPACE`, `HF_TRANSPORT` | `scripts/sync_space.py` | Space repo and transport (`api` / `ssh`) |
-| `ANNOTACELL_WORK` | panel builder | scratch root (default `/tmp/annotacell`) |
+| `HF_SPACE`, `HF_TRANSPORT` | `scripts/sync_space.py` | Space repository and transport (`api` or `ssh`) |
+| `ANNOTACELL_WORK` | panel builder | scratch directory (default `/tmp/annotacell`) |
 
-Missing cache, missing model and an unreadable artifact are distinct states: the
-app renders a message per state instead of failing at import.
+A missing cache, a missing model and an unreadable artifact are different
+states. The app shows one message for each state. It does not fail at the
+import.

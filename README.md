@@ -1,19 +1,28 @@
 # AnnotaCell
 
-Rank cell types for a scRNA-seq cluster from its differential-expression gene
-list and the tissue it came from. A five-feature linear ranker over
-tissue-relative expression, with a calibrated shortlist and optional
-CELLxGENE `/markers` verification.
+AnnotaCell ranks cell types for one scRNA-seq cluster. The input is one gene
+list and one tissue. The gene list comes from a differential-expression test.
+The output is a cell-type shortlist with scores and a calibrated set. The app
+can also compare the input genes with the CELLxGENE `/markers` list.
 
-## Quick start
+## Start the app
 
-```bash
-uv sync
-# the expression cache (cellxgene.sqlite, ~5 GB) is not in the repo
-CELLXGENE_DB=cellxgene.sqlite uv run streamlit run space/app.py
-```
+1. Install the dependencies.
 
-Or from Python:
+   ```bash
+   uv sync
+   ```
+
+2. Get the expression cache. The repository does not include the cache. The
+   cache is one SQLite file of approximately 5.3 GB.
+
+3. Start the app.
+
+   ```bash
+   CELLXGENE_DB=cellxgene.sqlite uv run streamlit run space/app.py
+   ```
+
+## Use the model from Python
 
 ```python
 from dataIngestion.client import CellxGeneClient
@@ -24,26 +33,30 @@ result = predictor.predict(["MZB1", "JCHAIN", "IGHG1", "DERL3"], "bone marrow")
 print(result.predictions[0].cell_name, result.set_node_name)
 ```
 
-## Layout
+The `predict` method takes the gene list first and the tissue second.
 
-| path | role |
+## Repository contents
+
+| path | contents |
 |---|---|
 | `prediction/` | features, scorer, calibration, verification, `model.json` |
 | `dataIngestion/` | CELLxGENE client, SQLite cache, panel builder, alias index |
-| `train/` | panel → feature table → evaluation → artifact |
-| `space/` | Streamlit serving app and its Docker image |
+| `train/` | panel to feature table, evaluation, artifact |
+| `space/` | Streamlit app and its Docker image |
 | `scripts/` | cache filler, alias builder, Space sync, git hook |
 | `docs/` | [MODEL](docs/MODEL.md), [SCHEMA](docs/SCHEMA.md), [PIPELINE](docs/PIPELINE.md), [APP](docs/APP.md), [PLAN](docs/PLAN.md), [AUDIT](docs/AUDIT.md) |
 
 ## Deployment
 
-Public Space: <https://danishritonga-annotacell.hf.space>. It reads a 2.53 GB
-slim cache from `danishritonga/annotacell-cache` on container start. Sync code
-with `scripts/sync_space.py`; the post-commit hook does it when `space/`,
-`prediction/` or `dataIngestion/` changes.
+The public Space is <https://danishritonga-annotacell.hf.space>. At container
+start, the app reads a slim cache of 2.53 GB from
+`danishritonga/annotacell-cache`. To send new code to the Space, run
+`scripts/sync_space.py`. A post-commit hook does this automatically when a
+commit changes `space/`, `prediction/` or `dataIngestion/`.
 
-## Data
+## Data sources
 
-Expression summaries and marker lists come from the CELLxGENE Discover WMG API
-(pinned snapshot); panels are built from public CELLxGENE datasets. See
-[SCHEMA.md](docs/SCHEMA.md) for formats and units.
+The expression summaries and the marker lists come from the CELLxGENE Discover
+WMG API. The data uses one pinned snapshot. The panels come from public
+CELLxGENE datasets. Read [SCHEMA.md](docs/SCHEMA.md) for the formats and the
+units.

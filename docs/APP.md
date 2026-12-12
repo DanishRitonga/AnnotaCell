@@ -1,30 +1,31 @@
-# APP — the serving web app
+# APP — the serving app
 
-A Streamlit app that turns a cluster's marker list and a tissue into a ranked,
-calibrated cell-type shortlist. Public deployment:
+The app is a Streamlit application. It receives the gene list of one cluster
+and one tissue. It returns a ranked shortlist of cell types and a calibrated
+set. The public deployment is
 <https://danishritonga-annotacell.hf.space>.
 
-Related: [MODEL.md](MODEL.md) for what the scoring means, [SCHEMA.md](SCHEMA.md)
-for the result contract, [PIPELINE.md](PIPELINE.md) for how the artifacts are
-produced.
+Related: [MODEL.md](MODEL.md) gives the scoring. [SCHEMA.md](SCHEMA.md) gives
+the result format. [PIPELINE.md](PIPELINE.md) gives the artifact build.
 
-## 1. Layout
+## 1. Files
 
-| file | role |
+| file | function |
 |---|---|
-| `space/app.py` | the whole UI and the predictor wiring |
-| `space/fetch_cache.py` | cache downloader, used by the entrypoint and by the app |
-| `space/Dockerfile` | image, port 7860, health check, prefetch command |
+| `space/app.py` | the user interface and the predictor connections |
+| `space/fetch_cache.py` | the cache downloader. The entrypoint and the app use it |
+| `space/Dockerfile` | the image, port 7860, the health check and the prefetch command |
 | `space/requirements.txt` | streamlit, requests, pydantic, numpy, pandas, ontology guide |
-| `space/README.md` | Space card (YAML front matter **is** the Space config) |
-| `prediction/`, `dataIngestion/` | synced beside `app.py`; the repo path is added to `sys.path` for local runs |
+| `space/README.md` | the Space card. The YAML front matter **is** the Space configuration |
+| `prediction/`, `dataIngestion/` | synced beside `app.py`. The app adds the repository path to `sys.path` for a local run |
 
-Serving is genuinely read-only: `get_client` constructs the client with
-`read_only=True`, which opens SQLite in `mode=ro`, skips schema creation and
-migrations, and neither fetches nor writes marker lists (a marker list missing
-from the cache is treated as "no evidence"). Expression is never fetched, so the
-features at serving are the ones the model was trained on. The client object and
-the artifact are cached per process; each query opens a short-lived connection.
+The serving is strictly read-only. `get_client` makes the client with
+`read_only=True`. This client opens SQLite in `mode=ro`, skips the schema
+creation and the migrations, and does not fetch or write marker lists. If the
+cache has no marker list, the app treats the list as absent. The app never
+fetches expression. Thus the features at serving are the features of the
+training. The client object and the artifact stay in memory for the process.
+Each query opens a short connection.
 
 ## 2. Request flow
 
@@ -46,45 +47,49 @@ sequenceDiagram
     S-->>U: tables, badges, verification (optional)
 ```
 
-- `get_client` and `get_predictor` are `@st.cache_resource`, so the client object
-  and the artifact are created once per process. Connections are per query and
-  short-lived; SQLite handles that cheaply.
-- `ensure_db` is idempotent: an existing file is used as-is.
-- The entrypoint runs `python fetch_cache.py` **before** `streamlit`, so the
-  download happens while the container is starting (`APP_STARTING`), and the
-  first page view is immediate.
+- `get_client` and `get_predictor` use `@st.cache_resource`. Thus the app makes
+  the client object and the artifact one time for each process. The
+  connections are short and occur for each query. SQLite is fast with this
+  pattern.
+- `ensure_db` has no side effect when the file exists. The app uses the file
+  as it is.
+- The entrypoint runs `python fetch_cache.py` **before** `streamlit`. Thus the
+  download occurs while the container starts (`APP_STARTING`). The first page
+  view has no delay.
 
-## 3. What the page shows
+## 3. Page contents
 
-1. **Inputs** (sidebar): the `top_n` slider, the optional `/markers`
-   verification toggle, and captions with the cache path and the model filename.
-   Candidate/eligible/set counts are the metrics in the main area.
-2. **Tissue + genes**: tissue is a select box populated from the cache's
-   vocabulary; genes accept symbols, Ensembl ids, and HGNC aliases/previous
-   symbols (`BCMA → TNFRSF17`), reported as "Read as synonyms".
-3. **Counts**: candidates, eligible, set size, target coverage.
+1. **Inputs** (sidebar): the `top_n` slider and the optional `/markers` toggle.
+   The captions show the cache path and the model file name. The candidate,
+   eligible and set counts are in the main area.
+2. **Tissue and genes**: the tissue is a select box. The cache vocabulary fills
+   the list. The gene field accepts symbols, Ensembl ids and HGNC aliases or
+   previous symbols (`BCMA → TNFRSF17`). The page shows the text "Read as
+   synonyms" for a substitution.
+3. **Counts**: candidates, eligible, set size and target coverage.
 4. **Ranked table**: rank, cell type, ontology id, score, `pc_rel`, `me_rel`,
-   gene count, eligible flag.
-5. **Calibrated set line**: "set of N at 90% collapses to <LCA>; top single
-   type <leaf>".
+   gene count and eligible flag.
+5. **Calibrated set**: the text shows the set size at 90% and the lowest common
+   ancestor. It also shows the top single type.
 6. **Expanders**: lineage support (root first, with rival and margin),
-   competing lineages (LCA depth vs the winner), confidence and provenance
-   (snapshot, input counts, gate).
-7. **Marker verification** (optional): coverage (of the input genes the cache
-   can evaluate), enrichment, p-value, and the per-gene evidence table; it
-   annotates and never reorders. Marker lists come from the cache only.
+   competing lineages (LCA depth against the winner), confidence and
+   provenance (snapshot, input counts, gate).
+7. **Marker verification** (optional): coverage, enrichment, p-value and the
+   evidence table for each gene. Coverage is the fraction of the input genes
+   that the cache can evaluate. Verification adds data. It does not change the
+   order. The marker lists come only from the cache.
 
 ## 4. Configuration
 
-| variable | default | purpose |
+| variable | default | function |
 |---|---|---|
-| `CELLXGENE_DB` | `/data/cellxgene.sqlite` (image) or repo `cellxgene.sqlite` | cache path |
-| `CELLXGENE_DB_URL` | unset | download the cache when the file is absent |
+| `CELLXGENE_DB` | `/data/cellxgene.sqlite` (image) or `cellxgene.sqlite` (repository) | cache path |
+| `CELLXGENE_DB_URL` | not set | download the cache when the file is absent |
 | `ANNOTACELL_MODEL` | `prediction/model.json` beside the app | artifact path |
 
-The image sets `CELLXGENE_DB=/data/cellxgene.sqlite`, thread caps
-(`OMP/OPENBLAS/MKL=2`, matching the 2 vCPU Space), and Streamlit headless mode.
-`curl` is installed for the container health check.
+The image sets `CELLXGENE_DB=/data/cellxgene.sqlite`. It limits the thread
+count (`OMP/OPENBLAS/MKL=2`, for the 2 vCPU Space) and sets the Streamlit
+headless mode. The image includes `curl` for the container health check.
 
 ## 5. Deployment
 
@@ -92,37 +97,39 @@ The image sets `CELLXGENE_DB=/data/cellxgene.sqlite`, thread caps
 uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --reason "..."
 ```
 
-- `scripts/sync_space.py` builds a staging directory: `space/*` plus
-  `prediction/` and `dataIngestion/` at the root (Space repos are flat), without
-  `*.sqlite`, `__pycache__`, notebooks, `panels.py` (needs the AnnData stack and
-  is never imported by the app) or the retired `ontology_index.json`.
-- Transport: API by default when a token is available (`HF_TOKEN` or the token
-  stored by `hf auth login`), SSH otherwise. HF rotated `hf.co` host keys on
-  2026-12-09; a stale `known_hosts` entry breaks the SSH path, which is why the
-  API transport is preferred.
-- `scripts/install_hooks.sh` installs a post-commit hook that syncs when a
-  commit touches `space/`, `prediction/` or `dataIngestion/` — all three are part
-  of the deployed payload, so a retrain alone must also reach the Space. Both
-  transports mirror deletions (`delete_patterns` / `rsync --delete`), and the
-  staged payload excludes `*.sqlite`, `*.part`, `panels.py` and the blacklist.
-- The Space card lives in `space/README.md` YAML front matter (`sdk: docker`,
-  `app_port: 7860`). Overwriting the README without the front matter puts the
-  Space into `CONFIG_ERROR` — keep it.
+- `scripts/sync_space.py` makes a staging directory. The directory contains
+  `space/*` and, at the root, `prediction/` and `dataIngestion/`. The Space
+  repository is flat. The script excludes `*.sqlite`, `*.part`, `__pycache__`,
+  notebooks, `panels.py` (it needs the AnnData stack and the app never imports
+  it) and the retired `ontology_index.json`.
+- Transport: the API when a token is available (`HF_TOKEN` or the token from
+  `hf auth login`), SSH when no token is available. HF changed the `hf.co` host
+  keys on 2026-12-09. An old `known_hosts` entry stops the SSH path. For this
+  reason, use the API transport.
+- `scripts/install_hooks.sh` installs a post-commit hook. The hook syncs when a
+  commit changes `space/`, `prediction/` or `dataIngestion/`. These three paths
+  are part of the deployed payload. Thus a retrain alone must also go to the
+  Space. Each transport deletes the files that are not in the payload
+  (`delete_patterns` or `rsync --delete`).
+- The Space card is the YAML front matter of `space/README.md` (`sdk: docker`,
+  `app_port: 7860`). If you replace the README and do not keep the front
+  matter, the Space goes to `CONFIG_ERROR`. Keep the front matter.
 
-### Cache provisioning
+### Cache supply
 
-Free Spaces have **no persistent storage**: `/data` is wiped on every restart
-(deploy, manual restart, wake from sleep). The app therefore downloads the slim
-2.53 GB cache from:
+A free Space has **no persistent storage**. The system deletes `/data` at each
+restart (deploy, manual restart, wake after sleep). Thus the app downloads the
+slim cache of 2.53 GB from this URL:
 
 ```
 CELLXGENE_DB_URL=https://huggingface.co/datasets/danishritonga/annotacell-cache/resolve/main/cellxgene-slim.sqlite
 ```
 
-Measured in-cluster: 2.53 GB at ~140 MB/s, ~15–20 s, once per container. The
-download streams to `<path>.part` and renames only after the content-length
-matches, so an interrupted fetch can never leave a usable truncated database.
-With persistent storage enabled the prefetch becomes a no-op after the first
+The measured rate in the cluster is approximately 140 MB/s. The time is 15 to
+20 seconds. The download occurs one time for each container. The download
+writes to `<path>.part`. The app renames the file only after the content length
+matches. Thus an interrupted download cannot leave a usable truncated
+database. With persistent storage, the prefetch has no effect after the first
 start.
 
 ## 6. Local run
@@ -132,39 +139,40 @@ uv sync
 CELLXGENE_DB=cellxgene.sqlite uv run streamlit run space/app.py
 ```
 
-Or reproduce the Space exactly:
+To reproduce the Space exactly:
 
 ```bash
 CELLXGENE_DB=$PWD/cellxgene.sqlite uv run streamlit run space/app.py \
   --server.port 8599 --server.address 127.0.0.1 --server.headless true
 ```
 
-The app resolves `prediction/` in either layout: beside `app.py` (Space) or one
-level up (repo).
+The app finds `prediction/` in both layouts: beside `app.py` (Space) or one
+level above (repository).
 
-## 7. Verification performed
+## 7. Checks
 
-- Local: bone marrow + `MZB1, JCHAIN, IGHG1, IGHG2, DERL3, TNFRSF17` → 71
-  candidates, 53 eligible, set of 2, LCA antibody secreting cell, top
-  plasmablast.
-- Alias input `BCMA` → "Read as synonyms: BCMA → TNFRSF17", identical ranking.
-- `/markers` path renders the verification table (10 rows on the sample).
-- Deployed Space: after each rebuild the prefetch logs `cache ready`, the first
-  page view has no download bar, and the same prediction reproduces.
-- Slim-cache parity with the full cache on five tissues (cell ids, scores and
-  gene counts identical).
+- Local: bone marrow with `MZB1, JCHAIN, IGHG1, IGHG2, DERL3, TNFRSF17` gives
+  71 candidates, 53 eligible and a set of 2. The LCA is antibody secreting
+  cell. The top type is plasmablast.
+- Alias input `BCMA` gives "Read as synonyms: BCMA → TNFRSF17" and the same
+  ranking.
+- The `/markers` path shows the verification table (10 rows on this sample).
+- Deployed Space: after each rebuild, the prefetch writes `cache ready` to the
+  log. The first page view has no download bar. The same prediction occurs.
+- The slim cache and the full cache give the same results on five tissues:
+  cell ids, scores and gene counts are identical.
 
 ## 8. Limits and troubleshooting
 
-| symptom | cause | fix |
+| symptom | cause | correction |
 |---|---|---|
-| `Expression cache not found` | no file, no URL | set `CELLXGENE_DB` or `CELLXGENE_DB_URL` |
-| Space `CONFIG_ERROR` | README front matter lost | keep the YAML card in `space/README.md` |
-| sync fails on `git clone` | HF host keys rotated, stale `known_hosts` | use `--transport api` |
-| first view stalls ~20 s | container restarted, prefetch running | expected on free tier |
-| empty tissue list | cache missing/empty | check the download and `PRAGMA integrity_check` |
+| `Expression cache not found` | no file and no URL | set `CELLXGENE_DB` or `CELLXGENE_DB_URL` |
+| Space `CONFIG_ERROR` | the README front matter is absent | keep the YAML card in `space/README.md` |
+| sync fails at `git clone` | the HF host keys changed and `known_hosts` is old | use `--transport api` |
+| first view is slow (about 20 s) | the container restarted and the prefetch runs | this is correct for a free Space |
+| tissue list is empty | the cache is absent or empty | check the download and `PRAGMA integrity_check` |
 
-Operational limits: 15 tissues (slim cache), public and unauthenticated, single
-container (2 vCPU / 16 GB), no result persistence, and no server-side input
-validation beyond what the predictor reports (`missing_genes`,
-`uncached_genes`).
+Operational limits: 15 tissues (slim cache) and public access without
+authentication. The app uses one container (2 vCPU, 16 GB). It does not store
+the results. It does not check the input on the server beyond the values that
+the predictor reports (`missing_genes`, `uncached_genes`).
