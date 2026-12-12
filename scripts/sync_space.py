@@ -125,8 +125,11 @@ def stage(root: Path, folder: Path) -> Path:
         shutil.copytree(
             source,
             staging / package,
+            # panels.py needs the AnnData stack and is never imported by the
+            # app; ontology_index.json belongs to the retired gen-1 script.
             ignore=shutil.ignore_patterns(
-                "__pycache__", "*.pyc", "*.ipynb", ".cache", "cellxgene.sqlite"
+                "__pycache__", "*.pyc", "*.ipynb", ".cache", "cellxgene*.sqlite",
+                "ontology_index.json", "panels.py", "dataIngestion.py",
             ),
         )
     return staging

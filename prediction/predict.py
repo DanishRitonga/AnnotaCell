@@ -4,9 +4,10 @@
     result = predictor.predict(["KRT14", "KRT5", ...], "skin of body")
 
 The model artifact is a linear ranker over per-gene relative features
-(``pc_rel``, ``pc_rank``), so a candidate's score is ``w · x`` and genes
-contribute by their position among the tissue's candidates rather than by
-their expression magnitude. The confidence set comes from a split-conformal
+(``pc_rel``, ``me_rel`` and their quadratic terms), so a candidate's score is
+``w · x`` and genes contribute by their position among the tissue's candidates
+rather than by their expression magnitude. The confidence set comes from a
+split-conformal
 quantile stored in the artifact: leaves within ``q`` of the top score are
 included, and their lowest common ancestor is reported when they share one.
 """
@@ -18,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from dataIngestion.client import CellxGeneClient
+from dataIngestion.models import TISSUE_STATS
 from prediction.features import (
     DEFAULT_MIN_PRESENT_FRAC,
     build_lineage,
@@ -115,13 +117,16 @@ class CellTypePredictor:
             for gene, tissues in summary.expression_summary.items():
                 expression.setdefault(gene, {}).update(tissues)
 
+        # The gate is defined over the genes present in this tissue: a gene that
+        # only exists elsewhere would raise the threshold above what any
+        # candidate can attain, and the whole shortlist would be gated out.
         present = [
             gene
             for gene in resolved
-            if any(cell != "tissue_stats" for cells in expression.get(gene, {}).values() for cell in cells)
+            if any(cell != TISSUE_STATS for cell in expression.get(gene, {}).get(tissue_id, {}))
         ]
         if not present:
-            raise ValueError("the supplied genes have no expression data in this snapshot")
+            raise ValueError(f"none of the supplied genes have expression in {tissue_name!r}")
 
         min_present = minimum_present(len(present), self.min_present_frac)
         gmax = per_gene_max_from_summary(expression, present)
@@ -175,16 +180,17 @@ class CellTypePredictor:
 
             # Competing lineages: top-ranked candidates outside the winner's subtree.
             winner_subtree = set(self.client.ancestors(winner)) | {winner}
-            winner_path = self.client.lineage_path(winner)
             covered = set(winner_subtree)
             for rank_pos, (cell_id, _eligible) in enumerate(ordered[:top_n], start=1):
                 if rank_pos == 1 or cell_id in covered:
                     continue
                 subtree = set(self.client.ancestors(cell_id)) | {cell_id}
-                lca_id, lca_depth = None, None
-                for depth, term in enumerate(winner_path):
-                    if term in subtree:
-                        lca_id, lca_depth = term, depth
+                # Same ancestry rule as the calibrated set: full ancestor
+                # closures, not one arbitrary parent path.
+                lca_id = self._lowest_common_ancestor([winner, cell_id])
+                # Index of the LCA along the canonical (first-parent) chain, the
+                # same scale as the lineage nodes' depth.
+                lca_depth = len(self.client.lineage_path(lca_id)) - 1 if lca_id else None
                 alternatives.append(
                     AlternativeLineage(
                         cell_id=cell_id,

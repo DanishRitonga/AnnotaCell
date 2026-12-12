@@ -37,14 +37,16 @@ serving wrapper `score_cells`), so training and inference cannot drift.
 | feature | definition | why |
 |---|---|---|
 | `pc_rel` | mean over present genes of `pc / max_c pc[c']` | detection relative to the best cell type in the tissue |
-| `me_rel` | mean over present genes of `me / gmax[gene]` | intensity relative to the gene's peak anywhere in the snapshot |
+| `me_rel` | mean over present genes of `me / max_(tissue candidates) me` | intensity relative to the gene's strongest cell type in that tissue |
 | `pc_sq` | `pc_rel²` | curvature: a marginal gain early, saturating later |
 | `me_sq` | `me_rel²` | same for intensity |
 | `pc_me` | `pc_rel · me_rel` | a gene detected *and* strong should count more than either alone |
 
-`pc` is the fraction of a cell type's cells expressing the gene, so `0 <= pc <= 1`;
-`gmax[gene]` is the per-gene maximum `me` over the whole cache, which makes
-`me_rel` comparable across genes and datasets.
+`pc` is the fraction of a cell type's cells expressing the gene, so `0 <= pc <= 1`.
+Both relative features divide by the maximum among the **tissue's candidates**, so
+each gene's contribution is relative to the strongest cell type for that gene;
+the snapshot-wide `gmax` is used only by `me_norm`, which is not one of the five
+shipped features.
 
 Two earlier feature families are not shipped: `pc_rank`/`me_rank` (per-gene
 percentiles) scored similarly but added a second normalization surface, and
@@ -101,15 +103,18 @@ within `q` of the top eligible score; `set_coverage` is the nominal coverage
 - **Margin** (`confidence.margin`) = raw top1 − top2 score. Label-free; useful
   only relative to the artifact's weight scale.
 - **Lineage support** (`lineage`) = softmax shares over eligible leaves, summed
-  per ancestor, reported root first with each level's strongest sibling as
-  `rival`. `support - rival` is the per-level margin.
+  per ancestor, reported root first with each level's strongest disjoint sibling
+  as `rival` (sibling leaves the term does not own). `support - rival` is a
+  per-level margin over disjoint shares. The displayed chain follows one parent
+  path; the calibrated-set and alternative LCAs use full ancestor closures.
 - **Alternatives** = top-ranked candidates outside the winner's subtree, with
-  the LCA against the winner and `lca_depth` (0 = only the root is shared). A
+  the LCA against the winner and `lca_depth` (index of the LCA along the
+  canonical parent chain, 0 = only the root is shared). A
   high-scoring alternative is the signature of a mixed cluster.
 - **Verification** (optional, stage two) fetches `/markers` for each returned
-  cell type and reports coverage (share of input genes that are markers),
-  enrichment over a random draw from the tissue's cached genes, and an exact
-  hypergeometric tail. It annotates; it never reorders.
+  cell type and reports coverage (share of the input genes the tissue's cache can
+  evaluate that are markers), enrichment over a random draw from those cached
+  genes, and an exact hypergeometric tail. It annotates; it never reorders.
 
 ## 6. Evaluation protocol
 
@@ -159,11 +164,12 @@ leaf truths (463 rows), since a parent label is never a candidate.
 | purity 0.80–0.90 | 52 | 0.462 | 0.731 | 0.500 |
 | purity 0.90–0.99 | 152 | 0.717 | 0.921 | 0.793 |
 | purity ≥ 0.99 | 629 | 0.555 | 0.866 | 0.596 |
-| label depth 1–2 | 24 | 0.833 | 0.917 | — |
-| label depth 3–4 | 95 | 0.695 | 0.958 | 1.000 |
-| label depth 5+ | 802 | 0.524 | 0.824 | 0.595 |
+| label closure size 1–2 | 24 | 0.833 | 0.917 | — |
+| label closure size 3–4 | 95 | 0.695 | 0.958 | 1.000 |
+| label closure size 5+ | 802 | 0.524 | 0.824 | 0.595 |
 
-Reading: depth is the dominant error axis (0.833 → 0.524), and mixed clusters
+Reading: label depth (ancestor-closure size, the `closure_depth` stratum in the
+artifact) is the dominant error axis (0.833 → 0.524), and mixed clusters
 are hard but rare (88 rows below 0.80 purity). The ≥0.99 purity band scoring
 below 0.90–0.99 is composition — it is dominated by deep labels — not a purity
 effect. `unreachable` rows are excluded, not scored.
@@ -188,11 +194,13 @@ resolve but have no expression rows at the snapshot are reported in
 - **Cache coverage**: the cache holds 6,331 of ~60k genes (marker-biased), so
   some input genes are never scored. Panels required 77.5% (expression) and
   68.7% (intensity) coverage.
-- **`gmax` is transductive**: it is a per-gene maximum over the whole cache, so
-  evaluation rows influenced their own normalization. The measured margin is
-  small — for panel genes the top two cell types are within 10% for 85% of genes
-  (median 1.01) — but it cannot be removed without rebuilding the cache per
-  dataset, because the cache is aggregated.
+- **Relative maxima are transductive**: `pc_rel`/`me_rel` divide by maxima over
+  the tissue's candidates in the cache, which aggregates every dataset, so
+  evaluation rows contribute to their own normalization. The effect is bounded —
+  for panel genes the top two cell types are within 10% for 85% of genes (median
+  1.01) — and cannot be removed without rebuilding the cache per dataset. The
+  snapshot-wide `gmax` is *not* involved: it feeds only `me_norm`, which the
+  shipped model does not use.
 - **Candidate set comes from the cache**, so an unseen tissue is silently
   limited to the cell types the snapshot holds.
 - **Labels are dataset annotations**: parental labels are common (458 of 921

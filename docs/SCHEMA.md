@@ -121,11 +121,17 @@ Indexes: `idx_cell_name`, `idx_tissue_name`, `idx_gene_name`,
 Rules enforced by `dataIngestion/client.py`:
 
 - Every write carries the snapshot; a fetched summary with a different snapshot
-  is returned without caching and logs a warning.
-- Missing evidence is `None`, never `0.0`. `pc=0` is a real zero (gene not
-  detected in the cell type), not "unknown".
+  is returned without caching and logs a warning. On refresh, rows of the
+  requested genes at any older snapshot are deleted, so a snapshot change cannot
+  strand rows that make a gene set un-cacheable.
+- Missing evidence is `None`, never `0.0`. The current snapshot contains no
+  `pc = 0` or `NULL me/n/pc` rows: a gene the cell type does not express has no
+  row at all, so absence is represented by missing rows, not by zeros.
 - `INSERT OR REPLACE` on both tables; vocabulary rows are inserted before
   expression/marker rows so foreign keys hold.
+- Reads of expression, markers, candidates (`tissue_leaves`) and the
+  verification universe are filtered by `snapshot_id`; the two caches currently
+  hold exactly one snapshot.
 
 Query helpers: `tissue_leaves(tissue)`, `ancestors(term)`, `label(term)`,
 `name_for(table, id)`, `id_for(table, name)`, `find(table, text)`,
@@ -218,7 +224,7 @@ single candidate present in the vocabulary. 56,016 aliases, 54,392 unique,
   "version": 2,
   "kind": "linear",
   "features": ["pc_rel", "me_rel", "pc_sq", "me_sq", "pc_me"],
-  "weights": [5.114, 22.874, -5.881, -12.725, 6.891],
+  "weights": [5.114, 22.873, -5.881, -12.725, 6.891],
   "min_present_frac": 0.6,
   "snapshot_id": "1762972271",
   "trained_on": {
@@ -239,7 +245,7 @@ single candidate present in the vocabulary. 56,016 aliases, 54,392 unique,
     "protocol": "leave-one-collection-out",
     "folds": 11,
     "pooled": {"logit": {"rows": 921, "ancestor_top1": 0.549, "...": "..."}},
-    "stratified": {"logit": {"kind": {}, "purity": {}, "depth": {}}}
+    "stratified": {"logit": {"kind": {}, "purity": {}, "closure_depth": {}}}
   },
   "created_at": "2026-12-11T15:40:55Z"
 }
@@ -278,6 +284,8 @@ app and any external caller.
 `cell_id`, `cell_name`, `score`, the feature values (`pc_wilson`, `me_norm`,
 `vote_frac`, `pc_rel`, `pc_rank`, `me_rel`, `me_rank`, `pc_unif`, `me_unif`,
 `pc_weak`, `me_weak`), `n_present`, `eligible`, `rank`, `verification`.
+`pc_rel`/`me_rel` are relative to the tissue's candidates; `me_norm` uses the
+snapshot-wide per-gene maximum and is not a shipped feature.
 
 ### `Confidence`
 
@@ -286,26 +294,28 @@ the input), `vote_frac` (winner's share of confidently expressed genes).
 
 ### `LineagePrediction`
 
-`cell_id`, `cell_name`, `depth`, `support` (summed leaf share), `rival`
-(strongest sibling), `margin`, `is_leaf`.
+`cell_id`, `cell_name`, `depth` (index in the displayed parent chain), `support`
+(summed leaf share), `rival` (strongest disjoint sibling), `margin`, `is_leaf`.
 
 ### `AlternativeLineage`
 
 `cell_id`, `cell_name`, `score`, `rank`, `lca_id`, `lca_name`, `lca_depth`
-(0 = only the root is shared).
+(index of the LCA along the canonical parent chain, 0 = root).
 
 ### `Verification`
 
-`coverage` (matched / input, `None` when the API returned no marker list),
-`matched`, `total`, `verified`, `enrichment`, `p_value`, `evidence[]` with per
-gene `gene_id`, `gene_symbol`, `in_markers`, `marker_score`, `specificity`,
-`rank`.
+`coverage` (matched / cache-evaluable input, `None` when the API returned no
+marker list), `matched` (hits among cache-evaluable inputs), `total` (count of
+those inputs), `verified`, `enrichment` and `p_value` against the tissue's cached
+gene universe, `evidence[]` with per gene `gene_id`, `gene_symbol`, `in_markers`,
+`marker_score`, `specificity`, `rank`.
 
 ## 7. Environment contract
 
 | variable | consumer | meaning |
 |---|---|---|
 | `CELLXGENE_DB` | client, app, trainer | path to the SQLite cache |
+| `read_only` (constructor) | app | serving opens `mode=ro`, skips DDL/migrations, never fetches or writes markers |
 | `CELLXGENE_DB_URL` | app, `fetch_cache.py` | URL to download the cache when absent |
 | `ANNOTACELL_MODEL` | app | path to `model.json` (default: beside the app) |
 | `HF_TOKEN`, `HF_DATASET`, `HF_DATASET_PRIVATE` | panel builder, sync | upload credentials |

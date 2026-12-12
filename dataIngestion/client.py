@@ -139,16 +139,33 @@ class CellxGeneClient:
         timeout=120,
         session=None,
         organism=ORGANISM_HUMAN,
+        read_only: bool = False,
     ):
         self.db_path = db_path
         self.timeout = timeout
         self.session = session or requests.Session()
         self.organism = organism
+        self.read_only = read_only
         self._non_leaves = None
         self._tissue_leaves: dict[str, list[str]] = {}
         self._init_db()
 
     def _init_db(self):
+        if self.read_only:
+            # Serving opens an existing cache and must not run DDL or migrations.
+            with closing(self._connect()) as conn:
+                tables = {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+            missing = {"cell", "gene", "tissue", "expression", "marker", "meta"} - tables
+            if missing:
+                raise RuntimeError(
+                    f"{self.db_path} is not a complete cache (missing: {', '.join(sorted(missing))})"
+                )
+            return
         with closing(self._connect()) as conn:
             self._migrate(conn)
             conn.executescript(SCHEMA)
@@ -163,7 +180,10 @@ class CellxGeneClient:
         conn.commit()
 
     def _connect(self):
-        conn = sqlite3.connect(self.db_path)
+        if self.read_only:
+            conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        else:
+            conn = sqlite3.connect(self.db_path)
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
 
@@ -402,13 +422,13 @@ class CellxGeneClient:
         if cached is not None:
             return cached
         with closing(self._connect()) as conn:
-            present = {
-                row[0]
-                for row in conn.execute(
-                    "SELECT DISTINCT cell_id FROM expression WHERE tissue_id = ?",
-                    (tissue_id,),
-                )
-            }
+            snapshot = self.snapshot_id(conn)
+            sql = "SELECT DISTINCT cell_id FROM expression WHERE tissue_id = ?"
+            params: list = [tissue_id]
+            if snapshot is not None:
+                sql += " AND snapshot_id = ?"
+                params.append(snapshot)
+            present = {row[0] for row in conn.execute(sql, params)}
         subdivided: set[str] = set()
         for cell in present:
             subdivided.update(_ancestors(cell))
@@ -438,6 +458,11 @@ class CellxGeneClient:
             cached = self._cached_markers(tissue_id, cell_id)
             if cached is not None:
                 return cached
+        if self.read_only:
+            logging.info(
+                "read-only cache: no marker list for %s in %s", cell_id, tissue_id
+            )
+            return []
 
         payload = {
             "tissue": tissue_id,
@@ -501,6 +526,12 @@ class CellxGeneClient:
         cached = self._cached_expression(gene_ids, is_rollup)
         if cached is not None:
             return cached
+        if self.read_only:
+            raise RuntimeError(
+                "read-only cache miss for "
+                + ", ".join(gene_ids)
+                + "; the serving cache must be pre-fetched"
+            )
 
         payload = {
             "filter": {
@@ -532,6 +563,15 @@ class CellxGeneClient:
 
             rows = self._expression_rows(fetched, snapshot)
             if rows:
+                # Rows are keyed without the snapshot, so combinations absent
+                # from the new response would otherwise keep the old id and
+                # make this gene set permanently un-cacheable.
+                placeholders = ",".join("?" * len(gene_ids))
+                conn.execute(
+                    f"DELETE FROM expression WHERE gene_id IN ({placeholders}) "
+                    "AND snapshot_id <> ?",
+                    (*gene_ids, snapshot),
+                )
                 conn.executemany(
                     "INSERT OR REPLACE INTO expression(gene_id, tissue_id, cell_id, me, n, pc, tpc, snapshot_id) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

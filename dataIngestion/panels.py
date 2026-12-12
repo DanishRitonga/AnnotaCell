@@ -569,11 +569,8 @@ def run_build(
     if src.n_obs == 0:
         raise ValueError("no cells left after primary/group filtering")
 
-    labels = majority_labels(
-        src.obs, group, label_id_col, label_name_col, group_is_id, min_cells, min_purity
-    )
-    valid = set(labels[group].astype(str))
-    src = src[src.obs[group].astype(str).isin(valid)].copy()
+    # Labels describe the cells the panel is actually built from: cap and cell
+    # filters run first, so purity/n_total are not measured on discarded cells.
     if cap and src.n_obs > cap:
         src = cap_per_group(src, group, cap)
 
@@ -581,6 +578,12 @@ def run_build(
     counts = src.obs[group].astype(str).value_counts()
     keep = counts[counts >= 3].index
     src = src[src.obs[group].astype(str).isin(keep)].copy()
+
+    labels = majority_labels(
+        src.obs, group, label_id_col, label_name_col, group_is_id, min_cells, min_purity
+    )
+    valid = set(labels[group].astype(str))
+    src = src[src.obs[group].astype(str).isin(valid)].copy()
     if src.n_obs < 20:
         raise EmptyTissue("too few cells after filtering")
 

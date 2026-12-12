@@ -17,7 +17,9 @@ from prediction.schemas import (
 from prediction.verify import MarkerVerifier
 
 __all__ = [
+    "AlternativeLineage",
     "CellTypePredictor",
+    "Confidence",
     "GeneEvidence",
     "LineagePrediction",
     "MarkerVerifier",

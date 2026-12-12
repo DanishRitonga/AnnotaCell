@@ -11,7 +11,7 @@ pyproject.toml      # one project, one lock; [dependency-groups].train
 uv.lock
 train/              # this package; run with python -m
   __init__.py
-  build_panels.py
+  m2_baseline.py m3_ranker.py feature_search.py nested_quadratic_search.py
 ```
 
 There is no second `pyproject.toml`, no second `uv.lock`, and no workspace.
@@ -38,9 +38,9 @@ UV_PROJECT_ENVIRONMENT=.venv-train uv sync --group train
 UV_PROJECT_ENVIRONMENT=.venv-train uv run --group train python -m train.<script>
 ```
 
-The first script to add here is the panel builder (`train/build_panels.py`):
-Census/h5ad -> QC -> Leiden -> Wilcoxon -> `cluster,gene,score` + majority
-label + manifest.
+The panel builder lives in `dataIngestion/panels.py` (run with
+`uv run --group panels`): H5AD -> primary-cell filter -> grouped Wilcoxon ->
+`panels.csv` + `labels.csv` + `manifest.json`. It is not part of this package.
 
 `.venv/` and `.venv-train/` are gitignored.
 
@@ -135,10 +135,11 @@ weights), evaluates it on the same folds, and can write the serve artifact with
 a conformal calibration.
 
 ```bash
-# evaluate the relative-feature ranker
-uv run python -m train.m3_ranker --db cellxgene.sqlite --features pc_rel,pc_rank
-# write the shipped artifact (single feature, unit weight, calibrated)
-uv run python -m train.m3_ranker --db cellxgene.sqlite --features pc_wilson \
+# rebuild the union table from both panel families, then evaluate
+uv run python -m train.m2_baseline --panel both --refresh-panels --rebuild
+# write the shipped artifact: five features, fitted weights, calibrated
+uv run python -m train.m3_ranker --panel both \
+    --features pc_rel,me_rel,pc_sq,me_sq,pc_me \
     --artifact prediction/model.json --coverage 0.9
 ```
 
@@ -173,7 +174,7 @@ uv run python -m train.m2_baseline --db cellxgene.sqlite --panel intensity
 | `pc_rel+me_weak` (best of 63) | 0.558 | 0.758 | 0.683 | 0.620 |
 | `pc_rel+pc_unif+me_weak` | 0.561 | 0.763 | 0.685 | 0.620 |
 | `pc_rel+me_rel+me_unif+me_weak` | 0.552 | 0.765 | 0.680 | 0.613 |
-| **`{pc_rel, me_rel}` (shipped)** | 0.536 | 0.763 | 0.671 | 0.590 |
+| `{pc_rel, me_rel}` (a-priori two-feature, not shipped) | 0.536 | 0.763 | 0.671 | 0.590 |
 | `pc_wilson` | 0.517 | 0.744 | 0.653 | 0.549 |
 
 Set-shape terms (`*_unif` = `mean/rms` of the per-gene relative profile, 1.0
@@ -271,7 +272,7 @@ to the majority class. Use oversampling for neural nets here.
 ranker (format
 `version 2, kind: linear`): `features`, `weights` (no intercept), the snapshot,
 the training table provenance, the leave-one-collection-out evaluation with
-purity/depth strata, and the
+purity and label-closure strata, and the
 conformal calibration (`global_q`, plus per-tissue `q` for tissues with >= 20
 rows). It is trained on the pooled expression + intensity tables; the artifact
 is written by `write_artifact` from `train.m3_ranker`. `CellTypePredictor` scores candidates with `w · x`, ranks only gated

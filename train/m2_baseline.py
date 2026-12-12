@@ -134,12 +134,18 @@ def global_gmax(con: sqlite3.Connection) -> dict[str, float]:
 
 def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connection, gmax):
     """One row per (cluster, leaf candidate) with features, gate, and target."""
-    known = {gene for (gene,) in con.execute("SELECT DISTINCT gene_id FROM expression")}
+    snapshot = client.snapshot_id()
+    known_sql = "SELECT DISTINCT gene_id FROM expression"
+    known_params: tuple = ()
+    if snapshot is not None:
+        known_sql += " WHERE snapshot_id = ?"
+        known_params = (snapshot,)
+    known = {gene for (gene,) in con.execute(known_sql, known_params)}
     from cellxgene_ontology_guide.ontology_parser import OntologyParser
 
     onto = OntologyParser()
 
-    depth = {
+    closure_depth = {
         truth: len(onto.get_term_ancestors(truth, include_self=False)) + 1
         for truth in rows.truth.unique()
     }
@@ -163,8 +169,12 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
             "SELECT gene_id, cell_id, me, n, pc FROM expression "
             f"WHERE tissue_id = ? AND gene_id IN ({','.join('?' * k)})"
         )
+        params: list = [row.tissue, *genes]
+        if snapshot is not None:
+            query += " AND snapshot_id = ?"
+            params.append(snapshot)
         by_cell: dict[str, list[tuple]] = defaultdict(list)
-        for gene, cell, me, n, pc in con.execute(query, (row.tissue, *genes)):
+        for gene, cell, me, n, pc in con.execute(query, params):
             if cell in candidates:
                 by_cell[cell].append((gene, cell, me, n, pc))
 
@@ -186,7 +196,7 @@ def build_table(rows: pd.DataFrame, client: CellxGeneClient, con: sqlite3.Connec
                     "tissue": row.tissue,
                     "truth": row.truth,
                     "purity": float(row.purity),
-                    "depth": depth.get(row.truth, 1),
+                    "closure_depth": closure_depth.get(row.truth, 1),
                     "kind": kind,
                     "K": k,
                     "gate": gate,
@@ -250,16 +260,16 @@ def fold_metrics(test: pd.DataFrame, column: str) -> dict:
 
 def stratified(test: pd.DataFrame, column: str) -> dict:
     """Metrics by label kind, purity band and ontology depth of the truth."""
-    out = {"kind": {}, "purity": {}, "depth": {}}
+    out = {"kind": {}, "purity": {}, "closure_depth": {}}
     for kind, group in test.groupby("kind"):
         out["kind"][str(kind)] = fold_metrics(group, column)
     for low, high, name in PURITY_BANDS:
         group = test[(test.purity >= low) & (test.purity < high)]
         if not group.empty:
             out["purity"][name] = fold_metrics(group, column)
-    bands = pd.cut(test.depth, [0, 2, 4, 100], labels=["1-2", "3-4", "5+"])
+    bands = pd.cut(test.closure_depth, [0, 2, 4, 100], labels=["1-2", "3-4", "5+"])
     for name, group in test.groupby(bands, observed=True):
-        out["depth"][str(name)] = fold_metrics(group, column)
+        out["closure_depth"][str(name)] = fold_metrics(group, column)
     return out
 
 

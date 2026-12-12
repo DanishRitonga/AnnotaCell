@@ -86,7 +86,8 @@ def ensure_db(path: Path, url: str) -> Path:
 
 @st.cache_resource(show_spinner="opening the expression cache")
 def get_client(db_path: str, db_url: str) -> CellxGeneClient:
-    return CellxGeneClient(str(ensure_db(Path(db_path), db_url)))
+    # Serving must not write: no DDL, no marker inserts, no live fetch.
+    return CellxGeneClient(str(ensure_db(Path(db_path), db_url)), read_only=True)
 
 
 @st.cache_resource(show_spinner="loading the model")

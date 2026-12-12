@@ -308,19 +308,22 @@ def build_lineage(
     Leaves are scored once; a term's ``support`` is the summed score of the
     scored leaves beneath it, so terms at the same level are compared on the
     same scale instead of against subtree-inflated ancestor rows. ``rival`` is
-    the strongest sibling at that level, and ``margin`` the difference: how
-    decisively this branch beats its alternatives.
+    the strongest sibling at that level measured over leaves the term does not
+    own (the ontology is a DAG, so sibling subtrees can overlap), and ``margin``
+    is the difference between two disjoint shares.
     """
 
     total = sum(scores.values()) or 1.0
 
-    def support(term: str) -> float:
-        inside = sum(
-            value
-            for cell, value in scores.items()
+    def leaves_under(term: str) -> set[str]:
+        return {
+            cell
+            for cell in scores
             if cell == term or term in ancestors_of(cell)
-        )
-        return inside / total
+        }
+
+    def support(term: str) -> float:
+        return sum(scores[cell] for cell in leaves_under(term)) / total
 
     chain = list(path_of(winner))
     nodes = []
@@ -328,10 +331,18 @@ def build_lineage(
         path = path_of(term)
         rival = 0.0
         if len(path) > 1:
+            own = leaves_under(term)
             for sibling in children_of(path[-2]):
                 if sibling == term or sibling not in known:
                     continue
-                rival = max(rival, support(sibling))
+                # The ontology is a DAG: a sibling can also be an ancestor of the
+                # winner, so its subtree may contain the winner's own leaves.
+                # Compare disjoint sets, otherwise the rival double-counts the
+                # winner and the margin goes negative.
+                rival = max(
+                    rival,
+                    sum(scores[cell] for cell in leaves_under(sibling) - own) / total,
+                )
         value = support(term)
         nodes.append(
             LineageNode(

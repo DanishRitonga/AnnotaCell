@@ -60,7 +60,9 @@ Per dataset:
      expressing cells;
 7. map each cell to a coarse tissue through the ontology (`coarse_tissue`),
    filter to tissues the WMG reference knows, split the dataset per coarse
-   tissue, and write `panels.csv`, `labels.csv`, `manifest.json` per tissue;
+   tissue, and write `panels.csv`, `labels.csv`, `manifest.json` per tissue.
+   Labels (`n_majority`, `n_total`, `purity`) are measured on the cells that
+   survive the cap and the cell/group filters, not on discarded cells;
 8. upload `panels/<dataset>/...` and the manifest; `build-all` skips datasets
    whose manifest already exists unless `--force`.
 
@@ -152,7 +154,8 @@ uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --reason "...
 ```
 
 The script stages `space/` **plus** `prediction/` and `dataIngestion/` (the
-Space repo is flat), excludes `*.sqlite`, and uploads over the API transport
+Space repo is flat), excluding `*.sqlite`, `panels.py` and the retired
+`ontology_index.json`, and uploads over the API transport
 (`hf auth login` token or `HF_TOKEN`) or SSH. On the Space, the entrypoint runs
 `python fetch_cache.py` before Streamlit binds, so the first visitor never pays
 the download. Full details: [APP.md](APP.md).

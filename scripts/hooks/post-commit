@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Sync space/ to the Hugging Face Space after a local commit.
+# Sync the serving payload to the Hugging Face Space after a local commit.
+# Triggers on space/, prediction/ and dataIngestion/ because the Space ships
+# all three; a retrain alone must still reach the deployment.
 # Installed by scripts/install_hooks.sh; not part of git history.
 
 set -euo pipefail
@@ -18,11 +20,11 @@ if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
 else
     changed="$(git show --pretty=format: --name-only HEAD || true)"
 fi
-if ! grep -q '^space/' <<<"$changed"; then
+if ! grep -qE '^(space/|prediction/|dataIngestion/)' <<<"$changed"; then
     exit 0
 fi
 
-echo "[space-sync] space/ changed; uploading to Hugging Face"
+echo "[space-sync] payload changed; uploading to Hugging Face"
 reason="post-commit $(git rev-parse --short HEAD)"
 
 if command -v uv >/dev/null 2>&1; then

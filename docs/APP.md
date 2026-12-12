@@ -15,13 +15,16 @@ produced.
 | `space/app.py` | the whole UI and the predictor wiring |
 | `space/fetch_cache.py` | cache downloader, used by the entrypoint and by the app |
 | `space/Dockerfile` | image, port 7860, health check, prefetch command |
-| `space/requirements.txt` | streamlit, requests, pydantic, numpy, ontology guide |
+| `space/requirements.txt` | streamlit, requests, pydantic, numpy, pandas, ontology guide |
 | `space/README.md` | Space card (YAML front matter **is** the Space config) |
 | `prediction/`, `dataIngestion/` | synced beside `app.py`; the repo path is added to `sys.path` for local runs |
 
-The app is read-only against the cache. It imports `CellTypePredictor` and
-`MarkerVerifier`; it never fetches expression (marker lists may be fetched live
-when not cached), so features at serving are the ones the model was trained on.
+Serving is genuinely read-only: `get_client` constructs the client with
+`read_only=True`, which opens SQLite in `mode=ro`, skips schema creation and
+migrations, and neither fetches nor writes marker lists (a marker list missing
+from the cache is treated as "no evidence"). Expression is never fetched, so the
+features at serving are the ones the model was trained on. The client object and
+the artifact are cached per process; each query opens a short-lived connection.
 
 ## 2. Request flow
 
@@ -43,8 +46,9 @@ sequenceDiagram
     S-->>U: tables, badges, verification (optional)
 ```
 
-- `get_client` and `get_predictor` are `@st.cache_resource`, so the SQLite
-  connection and the artifact are opened once per process, not per request.
+- `get_client` and `get_predictor` are `@st.cache_resource`, so the client object
+  and the artifact are created once per process. Connections are per query and
+  short-lived; SQLite handles that cheaply.
 - `ensure_db` is idempotent: an existing file is used as-is.
 - The entrypoint runs `python fetch_cache.py` **before** `streamlit`, so the
   download happens while the container is starting (`APP_STARTING`), and the
@@ -65,8 +69,9 @@ sequenceDiagram
 6. **Expanders**: lineage support (root first, with rival and margin),
    competing lineages (LCA depth vs the winner), confidence and provenance
    (snapshot, input counts, gate).
-7. **Marker verification** (optional): coverage, enrichment, p-value, and the
-   per-gene evidence table; it annotates and never reorders.
+7. **Marker verification** (optional): coverage (of the input genes the cache
+   can evaluate), enrichment, p-value, and the per-gene evidence table; it
+   annotates and never reorders. Marker lists come from the cache only.
 
 ## 4. Configuration
 
@@ -88,13 +93,15 @@ uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --reason "...
 
 - `scripts/sync_space.py` builds a staging directory: `space/*` plus
   `prediction/` and `dataIngestion/` at the root (Space repos are flat), without
-  `*.sqlite`, `__pycache__`, notebooks.
+  `*.sqlite`, `__pycache__`, notebooks, `panels.py` (needs the AnnData stack and
+  is never imported by the app) or the retired `ontology_index.json`.
 - Transport: API by default when a token is available (`HF_TOKEN` or the token
   stored by `hf auth login`), SSH otherwise. HF rotated `hf.co` host keys on
   2026-12-09; a stale `known_hosts` entry breaks the SSH path, which is why the
   API transport is preferred.
 - `scripts/install_hooks.sh` installs a post-commit hook that syncs when a
-  commit touches `space/`.
+  commit touches `space/`, `prediction/` or `dataIngestion/` — all three are part
+  of the deployed payload, so a retrain alone must also reach the Space.
 - The Space card lives in `space/README.md` YAML front matter (`sdk: docker`,
   `app_port: 7860`). Overwriting the README without the front matter puts the
   Space into `CONFIG_ERROR` — keep it.
