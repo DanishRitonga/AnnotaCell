@@ -30,3 +30,14 @@ train = [
     "scanpy[leiden]>=1.13",
     "cellxgene-census>=1.18",
 ]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["dataIngestion", "prediction", "train"]
+
+[tool.setuptools.package-data]
+prediction = ["model.json"]
+dataIngestion = ["gene_aliases.json", "marker_gene_blacklist.json"]

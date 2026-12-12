@@ -14,3 +14,6 @@ inputt.csv
 .logs/
 train/.cache/
 cellxgene-slim.sqlite
+*.egg-info/
+dist/
+build/

@@ -222,7 +222,7 @@ wheels = [
 [[package]]
 name = "annotacell"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "cellxgene-ontology-guide" },
     { name = "fastapi" },

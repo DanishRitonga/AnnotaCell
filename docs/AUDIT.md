@@ -347,7 +347,7 @@ are corrected below.
 | A6 | fixed | rows for the fetched genes at other snapshots are deleted on refresh; verified with a synthetic snapshot bump (second call served from cache, one fetch) |
 | A7 | not reproducible | `_observe_cell_types` clears `_tissue_leaves` after every labelled fetch; `predict` fetches before reading candidates. Only a response without `term_id_labels` skips the clear |
 | A8 | fixed | matched/draws/successes now use one universe; `hyper_tail` guards `observed > min(draws, successes)`. `p=0` was **not** reachable: the guard returned 1.0 and `matched ≤ len(markers)` always holds |
-| A9 | fixed | root `README.md` added; `AlternativeLineage`/`Confidence` exported |
+| A9 | fixed | root `README.md` added; `AlternativeLineage`/`Confidence` exported; explicit setuptools packages and package data, so `uv build` succeeds and ships `model.json`, the alias index and the blacklist |
 | A10 | fixed | `read_only=True` client: `mode=ro`, no DDL/migrations, cache-only markers, no expression fetch; the app uses it. APP.md corrected (per-query connections) |
 | A11 | fixed | evaluation stratum renamed `closure_depth` (ancestor-closure size); lineage `depth` stays a chain index; docs distinguish them |
 | A12 | fixed | labels measured after cap and cell/group filters; 450 cells with cap 100 → `n_total` 100, mixed purity 0.71 |
