@@ -1,8 +1,11 @@
 """Upload the serving Space payload to the Hugging Face Space repo.
 
-The payload is `space/` (Streamlit app, Dockerfile, requirements) plus the local
+The payload is `backend/` (service code and deployment files) plus the local
 `prediction/` and `dataIngestion/` packages the app imports, staged together so
-the flat Space repo is self-contained.
+the flat Space repo is self-contained. The deployment files (Dockerfile,
+requirements.txt, README.md, .dockerignore) go to the Space root. The code goes
+to `backend/` at the Space root, so `backend.main` and `backend.app` import the
+same way locally and on the Space.
 
 Two transports:
 
@@ -22,8 +25,9 @@ Examples:
     uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --transport api
 
 SSH mode uses the remote git@hf.co:spaces/<HF_SPACE>. It clones the Space into a
-temporary directory, mirrors space/ into it (rsync --delete, preserving .git and
-.gitattributes), commits and pushes to main. No HF token is involved.
+temporary directory, mirrors the staged payload into it (rsync --delete,
+preserving .git and .gitattributes), commits and pushes to main. No HF token is
+involved.
 """
 
 from __future__ import annotations
@@ -103,24 +107,27 @@ def mirror(src: Path, dst: Path) -> None:
     )
 
 
-def stage(root: Path, folder: Path) -> Path:
-    """Build the Space payload: space/ plus the local packages its app imports.
+SPACE_ROOT_FILES = ("Dockerfile", "README.md", "requirements.txt", ".dockerignore")
 
-    The Space repo is flat, so ``prediction/`` and ``dataIngestion/`` must sit
-    next to ``app.py`` for the imports to resolve there.
+
+def stage(root: Path, folder: Path) -> Path:
+    """Build the Space payload.
+
+    Deployment files go to the Space root. The folder itself is copied as a
+    package (`backend/`), so the same import path works locally and on the
+    Space. `prediction/` and `dataIngestion/` sit at the Space root as well.
     """
     staging = Path(tempfile.mkdtemp(prefix="annotacell-space-"))
-    space_ignore = shutil.ignore_patterns(
-        "__pycache__", "*.pyc", "*.sqlite", "*.sqlite.part", "*.ipynb", ".venv"
+    skip = shutil.ignore_patterns(
+        "__pycache__", "*.pyc", "*.sqlite", "*.sqlite.part", "*.ipynb", ".venv",
+        *SPACE_ROOT_FILES,
     )
-    for child in folder.iterdir():
-        if child.name == "__pycache__":
-            continue
-        target = staging / child.name
-        if child.is_dir():
-            shutil.copytree(child, target, ignore=space_ignore)
-        elif not child.name.endswith((".sqlite", ".sqlite.part", ".part", ".pyc", ".ipynb")):
-            shutil.copy2(child, target)
+    for name in SPACE_ROOT_FILES:
+        source = folder / name
+        if source.is_file():
+            shutil.copy2(source, staging / name)
+    if folder.is_dir():
+        shutil.copytree(folder, staging / folder.name, ignore=skip)
     for package in ("prediction", "dataIngestion"):
         source = root / package
         if not source.is_dir():
@@ -224,7 +231,7 @@ def main() -> int:
     parser.add_argument("--space", default=None, help="HF Space repo id (overrides HF_SPACE)")
     parser.add_argument("--token", default=None, help="HF write token (overrides HF_TOKEN)")
     parser.add_argument("--transport", choices=["auto", "ssh", "api"], default=None)
-    parser.add_argument("--folder", default="space", help="folder to upload (default: space)")
+    parser.add_argument("--folder", default="backend", help="folder to upload (default: backend)")
     parser.add_argument("--env-file", default=".env.hf", help="credentials file (default: .env.hf)")
     parser.add_argument("--reason", default="manual", help="commit message suffix")
     parser.add_argument("--dry-run", action="store_true", help="list files, do not upload")

@@ -12,12 +12,12 @@ the result format. [PIPELINE.md](PIPELINE.md) gives the artifact build.
 
 | file | function |
 |---|---|
-| `space/app.py` | the user interface and the predictor connections |
-| `space/fetch_cache.py` | the cache downloader. The entrypoint and the app use it |
-| `space/Dockerfile` | the image, port 7860, the health check and the prefetch command |
-| `space/requirements.txt` | streamlit, requests, pydantic, numpy, pandas, ontology guide |
-| `space/README.md` | the Space card. The YAML front matter **is** the Space configuration |
-| `prediction/`, `dataIngestion/` | synced beside `app.py`. The app adds the repository path to `sys.path` for a local run |
+| `backend/app.py` | the user interface and the predictor connections |
+| `backend/fetch_cache.py` | the cache downloader. The entrypoint and the app use it |
+| `backend/Dockerfile` | the image, port 7860, the health check and the prefetch command |
+| `backend/requirements.txt` | streamlit, requests, pydantic, numpy, pandas, ontology guide |
+| `backend/README.md` | the Space card. The YAML front matter **is** the Space configuration |
+| `prediction/`, `dataIngestion/` | synced to the Space root. The app adds the repository path to `sys.path` for a local run |
 
 The serving is strictly read-only. `get_client` makes the client with
 `read_only=True`. This client opens SQLite in `mode=ro`, skips the schema
@@ -97,21 +97,24 @@ headless mode. The image includes `curl` for the container health check.
 uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --reason "..."
 ```
 
-- `scripts/sync_space.py` makes a staging directory. The directory contains
-  `space/*` and, at the root, `prediction/` and `dataIngestion/`. The Space
-  repository is flat. The script excludes `*.sqlite`, `*.part`, `__pycache__`,
-  notebooks, `panels.py` (it needs the AnnData stack and the app never imports
-  it) and the retired `ontology_index.json`.
+- `scripts/sync_space.py` makes a staging directory. The deployment files
+  (`Dockerfile`, `requirements.txt`, `README.md`, `.dockerignore`) go to the
+  Space root. The code goes to `backend/` at the Space root, so the import path
+  is the same locally and on the Space. `prediction/` and `dataIngestion/` also
+  go to the Space root. The Space repository is flat. The script excludes
+  `*.sqlite`, `*.part`, `__pycache__`, notebooks, `panels.py` (it needs the
+  AnnData stack and the app never imports it) and the retired
+  `ontology_index.json`.
 - Transport: the API when a token is available (`HF_TOKEN` or the token from
   `hf auth login`), SSH when no token is available. HF changed the `hf.co` host
   keys on 2026-12-09. An old `known_hosts` entry stops the SSH path. For this
   reason, use the API transport.
 - `scripts/install_hooks.sh` installs a post-commit hook. The hook syncs when a
-  commit changes `space/`, `prediction/` or `dataIngestion/`. These three paths
+  commit changes `backend/`, `prediction/` or `dataIngestion/`. These three paths
   are part of the deployed payload. Thus a retrain alone must also go to the
   Space. Each transport deletes the files that are not in the payload
   (`delete_patterns` or `rsync --delete`).
-- The Space card is the YAML front matter of `space/README.md` (`sdk: docker`,
+- The Space card is the YAML front matter of `backend/README.md` (`sdk: docker`,
   `app_port: 7860`). If you replace the README and do not keep the front
   matter, the Space goes to `CONFIG_ERROR`. Keep the front matter.
 
@@ -136,13 +139,13 @@ start.
 
 ```bash
 uv sync
-CELLXGENE_DB=cellxgene.sqlite uv run streamlit run space/app.py
+CELLXGENE_DB=cellxgene.sqlite uv run streamlit run backend/app.py
 ```
 
 To reproduce the Space exactly:
 
 ```bash
-CELLXGENE_DB=$PWD/cellxgene.sqlite uv run streamlit run space/app.py \
+CELLXGENE_DB=$PWD/cellxgene.sqlite uv run streamlit run backend/app.py \
   --server.port 8599 --server.address 127.0.0.1 --server.headless true
 ```
 
@@ -167,7 +170,7 @@ level above (repository).
 | symptom | cause | correction |
 |---|---|---|
 | `Expression cache not found` | no file and no URL | set `CELLXGENE_DB` or `CELLXGENE_DB_URL` |
-| Space `CONFIG_ERROR` | the README front matter is absent | keep the YAML card in `space/README.md` |
+| Space `CONFIG_ERROR` | the README front matter is absent | keep the YAML card in `backend/README.md` |
 | sync fails at `git clone` | the HF host keys changed and `known_hosts` is old | use `--transport api` |
 | first view is slow (about 20 s) | the container restarted and the prefetch runs | this is correct for a free Space |
 | tissue list is empty | the cache is absent or empty | check the download and `PRAGMA integrity_check` |

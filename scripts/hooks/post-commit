@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sync the serving payload to the Hugging Face Space after a local commit.
-# Triggers on space/, prediction/ and dataIngestion/ because the Space ships
+# Triggers on backend/, prediction/ and dataIngestion/ because the Space ships
 # all three; a retrain alone must still reach the deployment.
 # Installed by scripts/install_hooks.sh; not part of git history.
 
@@ -20,7 +20,7 @@ if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
 else
     changed="$(git show --pretty=format: --name-only HEAD || true)"
 fi
-if ! grep -qE '^(space/|prediction/|dataIngestion/)' <<<"$changed"; then
+if ! grep -qE '^(backend/|prediction/|dataIngestion/)' <<<"$changed"; then
     exit 0
 fi
 

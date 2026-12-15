@@ -19,7 +19,7 @@ can also compare the input genes with the CELLxGENE `/markers` list.
 3. Start the app.
 
    ```bash
-   CELLXGENE_DB=cellxgene.sqlite uv run streamlit run space/app.py
+   CELLXGENE_DB=cellxgene.sqlite uv run streamlit run backend/app.py
    ```
 
 ## Use the model from Python
@@ -42,9 +42,10 @@ The `predict` method takes the gene list first and the tissue second.
 | `prediction/` | features, scorer, calibration, verification, `model.json` |
 | `dataIngestion/` | CELLxGENE client, SQLite cache, panel builder, alias index |
 | `train/` | panel to feature table, evaluation, artifact |
-| `space/` | Streamlit app and its Docker image |
+| `backend/` | serving app (`app.py`), cache prefetcher, Dockerfile, requirements, Space card |
+| `legacy/` | generation-1 code, read-only reference |
 | `scripts/` | cache filler, alias builder, Space sync, git hook |
-| `docs/` | [MODEL](docs/MODEL.md), [SCHEMA](docs/SCHEMA.md), [PIPELINE](docs/PIPELINE.md), [APP](docs/APP.md), [PLAN](docs/PLAN.md), [AUDIT](docs/AUDIT.md) |
+| `docs/` | [MODEL](docs/MODEL.md), [SCHEMA](docs/SCHEMA.md), [PIPELINE](docs/PIPELINE.md), [APP](docs/APP.md), [INTERFACE](docs/INTERFACE.md), [PLAN](docs/PLAN.md), [AUDIT](docs/AUDIT.md) |
 
 ## Deployment
 
@@ -52,7 +53,7 @@ The public Space is <https://danishritonga-annotacell.hf.space>. At container
 start, the app reads a slim cache of 2.53 GB from
 `danishritonga/annotacell-cache`. To send new code to the Space, run
 `scripts/sync_space.py`. A post-commit hook does this automatically when a
-commit changes `space/`, `prediction/` or `dataIngestion/`.
+commit changes `backend/`, `prediction/` or `dataIngestion/`.
 
 ## Data sources
 

@@ -168,13 +168,14 @@ keeps. The check used bone marrow, lung, lymph node, liver and skin.
 uv run --with "huggingface_hub>=0.27" python scripts/sync_space.py --reason "..."
 ```
 
-The script stages `space/` **and** `prediction/` and `dataIngestion/`. The
-Space repository is flat. The script excludes `*.sqlite`, `panels.py` and the
-retired `ontology_index.json`. It uploads through the API transport (an
+The script stages `backend/` **and** `prediction/` and `dataIngestion/`. The
+deployment files go to the Space root. The code goes to `backend/` at the Space
+root. The Space repository is flat. The script excludes `*.sqlite`, `panels.py`
+and the retired `ontology_index.json`. It uploads through the API transport (an
 `hf auth login` token or `HF_TOKEN`) or through SSH. On the Space, the
-entrypoint runs `python fetch_cache.py` before Streamlit starts. Thus the first
-visitor does not wait for the download. Read [APP.md](APP.md) for the full
-procedure.
+entrypoint runs `python -m backend.fetch_cache` before the app starts. Thus the
+first visitor does not wait for the download. Read [APP.md](APP.md) for the
+full procedure.
 
 ## Invariants
 

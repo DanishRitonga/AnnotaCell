@@ -1,6 +1,0 @@
-streamlit>=1.40
-requests>=2.32
-pydantic>=2.8
-numpy>=2.0
-cellxgene-ontology-guide>=1.11.1
-pandas>=2.2

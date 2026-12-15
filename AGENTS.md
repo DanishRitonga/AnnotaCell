@@ -17,9 +17,11 @@ app runs on a Hugging Face Space.
 | `prediction/` | features, scorer, calibration, verification, `model.json` |
 | `dataIngestion/` | CELLxGENE client, SQLite cache, panel builder, alias index |
 | `train/` | pair tables, evaluation, artifact |
-| `space/` | Streamlit app, Dockerfile, cache prefetcher |
+| `backend/` | serving app, cache prefetcher, Dockerfile, requirements, Space card |
+| `frontend/` | SvelteKit app on Vercel (planned, see `docs/INTERFACE.md`) |
+| `legacy/` | generation-1 code, read-only reference |
 | `scripts/` | cache filler, alias builder, Space sync, git hook |
-| `docs/` | MODEL, SCHEMA, PIPELINE, APP, PLAN, AUDIT |
+| `docs/` | MODEL, SCHEMA, PIPELINE, APP, INTERFACE, PLAN, AUDIT |
 | `README.md`, `AGENTS.md` | entry point and these rules |
 
 ## 3. Commands
@@ -28,7 +30,7 @@ app runs on a Hugging Face Space.
 uv sync
 
 # app, local and read-only
-CELLXGENE_DB=cellxgene.sqlite uv run streamlit run space/app.py
+CELLXGENE_DB=cellxgene.sqlite uv run streamlit run backend/app.py
 
 # training: both panel families, the shipped configuration
 uv run python -m train.m2_baseline --panel both --refresh-panels --rebuild
@@ -58,9 +60,11 @@ the user asks for it.
    It must not run DDL, fetch expression or write markers.
 5. **Do not commit data files.** `cellxgene.sqlite`, `cellxgene-slim.sqlite`,
    `train/.cache/` and `dist/` stay out of git.
-6. **The sync payload is `space/` plus `prediction/` plus `dataIngestion/`.** The
+6. **The sync payload is `backend/` plus `prediction/` plus `dataIngestion/`.**
+   The deployment files (`Dockerfile`, `requirements.txt`, `README.md`,
+   `.dockerignore`) go to the Space root. The code goes to `backend/`. The
    payload excludes `*.sqlite`, `*.part`, `panels.py` and the retired files.
-   Keep the YAML front matter in `space/README.md`. The Space reads it as its
+   Keep the YAML front matter in `backend/README.md`. The Space reads it as its
    configuration.
 7. **Trace each number to an artifact or a run.** Do not edit a metric by hand.
    The source is `prediction/model.json` or a fresh command output.
@@ -76,7 +80,8 @@ the user asks for it.
 
 All documentation uses ASD-STE100 (Simplified Technical English). This rule
 covers `README.md`, `AGENTS.md`, `docs/MODEL.md`, `docs/SCHEMA.md`,
-`docs/PIPELINE.md`, `docs/APP.md`, `space/README.md` and `train/README.md`.
+`docs/PIPELINE.md`, `docs/APP.md`, `docs/INTERFACE.md`, `backend/README.md` and
+`train/README.md`.
 For `docs/PLAN.md` and `docs/AUDIT.md`, write new sections in this style. Do not
 rewrite existing findings or historical tables.
 
@@ -126,7 +131,7 @@ rewrite existing findings or historical tables.
 - Do not use "utilize", "leverage", "possess" or "perform".
 - Do not use marketing words.
 - Do not use an emoji. The only exception is the YAML card in
-  `space/README.md`.
+  `backend/README.md`.
 
 ### 5.3 Document rules
 

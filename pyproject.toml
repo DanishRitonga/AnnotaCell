@@ -36,7 +36,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["dataIngestion", "prediction", "train"]
+packages = ["backend", "dataIngestion", "prediction", "train"]
 
 [tool.setuptools.package-data]
 prediction = ["model.json"]

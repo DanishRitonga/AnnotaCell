@@ -590,7 +590,7 @@ only: does the model rank better with more examples per tissue?
   purity/depth strata, conformal `q`.
   `prediction/features.py::score_rows` computes every feature for both training
   and serving, so the two cannot diverge.
-- `space/`: the **serving** app (Streamlit). `app.py` imports
+- `backend/`: the **serving** app (Streamlit). `app.py` imports
   `prediction/` and `dataIngestion/`, takes a tissue plus marker genes, and
   renders the ranked list, the calibrated set and its LCA, lineage support,
   competing lineages and optional `/markers` verification. It needs the pinned
@@ -604,11 +604,11 @@ only: does the model rank better with more examples per tissue?
   and `CELLXGENE_DB=/data/cellxgene.sqlite` (image default) receives the
   download. Free Spaces have no persistent storage, so every restart downloads
   it again (~15 s observed); the fetch is atomic (`.part` + size check).
-- `scripts/sync_space.py`: uploads `space/` **plus** the `prediction/` and
+- `scripts/sync_space.py`: uploads `backend/` **plus** the `prediction/` and
   `dataIngestion/` packages (the Space repo is flat, so the imports must sit
   beside `app.py`). One sync path:
   - **local**: `scripts/install_hooks.sh` installs a post-commit hook; every
-    commit on `main` that touches `space/`, `prediction/` or `dataIngestion/`
+    commit on `main` that touches `backend/`, `prediction/` or `dataIngestion/`
     uploads the payload via `scripts/sync_space.py`. No push to GitHub is
     required. The transport is `auto`: the API when a token exists (`HF_TOKEN`,
     `.env.hf`, or `hf auth login`), SSH otherwise. Both transports mirror
@@ -627,7 +627,7 @@ only: does the model rank better with more examples per tissue?
 - `dataIngestion/panels.py`: the local builder (`datasets`, `inspect`, `build`,
   `build-all`); the heavy AnnData stack lives in the `panels` dependency group,
   so the prediction runtime stays light.
-- `space/` is not a uv project; it builds from its own Dockerfile.
+- `backend/` is not a uv project; it builds from its own Dockerfile.
 
 ## 9. Milestones
 

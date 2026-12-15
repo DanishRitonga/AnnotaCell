@@ -13,7 +13,8 @@ reference:
 - `web/README.md`
 
 The reference uses React and Indonesian text. AnnotaCell uses SvelteKit and
-English text. The visual language and the rules transfer. The code does not.
+English text. The AnnotaCell frontend lives in `frontend/`. The visual language
+and the rules transfer. The code does not.
 
 ## 1. Principles
 
@@ -294,7 +295,7 @@ Rules for the port:
 
 ## 10. Port checklist
 
-- [ ] Copy the tokens to `web/src/app.css`.
+- [ ] Copy the tokens to `frontend/src/app.css`.
 - [ ] Load the three IBM Plex families with the same weights.
 - [ ] Build the strip, shell, page head, grid and rail.
 - [ ] Build the panel, panel head, panel body and data row.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the local post-commit hook that syncs space/ to the HF Space.
+# Install the local post-commit hook that syncs the payload to the HF Space.
 
 set -euo pipefail
 
